@@ -266,6 +266,17 @@ export interface BatchSimulationResponse {
   results: BatchSimulationItem[];
 }
 
+export interface Batch {
+  /** Unique batch identifier */
+  id: string;
+  /** Maximum number of claims allowed for this batch (undefined = use global default) */
+  max_claims: number | undefined;
+  /** Brand associated with this batch */
+  brand: string;
+  /** Number of claims already used */
+  claims_used: number;
+}
+
 declare global {
   namespace Express {
     interface Request {

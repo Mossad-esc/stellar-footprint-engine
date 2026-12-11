@@ -42,4 +42,5 @@ export const fr = {
     "ID de contrat invalide : doit être un StrKey de contrat Stellar valide",
   PAYLOAD_TOO_LARGE: "Charge utile trop volumineuse",
   RPC_PAYLOAD_TOO_LARGE: "La réponse RPC dépasse la taille maximale autorisée",
+  CLAIM_LIMIT_REACHED: "Limite de claims atteinte",
 } as const;

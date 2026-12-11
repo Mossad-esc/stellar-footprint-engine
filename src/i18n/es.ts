@@ -41,4 +41,5 @@ export const es = {
   PAYLOAD_TOO_LARGE: "Carga demasiado grande",
   RPC_PAYLOAD_TOO_LARGE:
     "La carga de respuesta RPC superó el tamaño máximo permitido",
+  CLAIM_LIMIT_REACHED: "Límite de claims alcanzado",
 } as const;

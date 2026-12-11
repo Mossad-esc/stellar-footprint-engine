@@ -148,6 +148,7 @@ export enum ErrorCode {
   INVALID_CONTRACT_ID = "INVALID_CONTRACT_ID",
   PAYLOAD_TOO_LARGE = "PAYLOAD_TOO_LARGE",
   RPC_PAYLOAD_TOO_LARGE = "RPC_PAYLOAD_TOO_LARGE",
+  CLAIM_LIMIT_REACHED = "CLAIM_LIMIT_REACHED",
 }
 
 /** Maximum allowed recursion depth when decoding nested XDR ScVal/LedgerKey structures. */
@@ -155,6 +156,12 @@ export const MAX_XDR_DEPTH = 32;
 
 /** Maximum allowed total node count when decoding recursive XDR structures. */
 export const MAX_XDR_NODES = 5000;
+
+/** Default maximum claims per unit (configurable via MAX_CLAIMS_PER_UNIT env var) */
+export const MAX_CLAIMS_PER_UNIT = parseInt(
+  process.env.MAX_CLAIMS_PER_UNIT ?? "1000",
+  10,
+);
 
 export const ERROR_MESSAGES = {
   MISSING_XDR: "Missing required field: xdr",
@@ -166,6 +173,7 @@ export const ERROR_MESSAGES = {
     "Simulation succeeded but transactionData is missing; cannot extract footprint.",
   UNEXPECTED_ERROR: "Unexpected error",
   INVALID_LEDGER_SEQUENCE: "ledgerSequence must be a positive integer",
+  CLAIM_LIMIT_REACHED: "Claim limit reached",
 } as const;
 
 export function getErrorCodeByMessage(

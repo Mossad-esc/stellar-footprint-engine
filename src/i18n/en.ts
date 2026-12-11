@@ -37,4 +37,5 @@ export const en = {
     "Invalid contract ID: must be a valid Stellar contract StrKey",
   PAYLOAD_TOO_LARGE: "Payload Too Large",
   RPC_PAYLOAD_TOO_LARGE: "RPC response payload exceeded maximum allowed size",
+  CLAIM_LIMIT_REACHED: "Claim limit reached",
 } as const;
