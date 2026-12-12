@@ -2,19 +2,45 @@ import { z } from "zod";
 
 import { logger } from "../utils/logger";
 
+const RPC_URL_SEPARATOR = /[,;\s]+/;
+
+function isValidRpcUrl(value: string): boolean {
+  try {
+    const { protocol } = new URL(value);
+    return protocol === "http:" || protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Validate an RPC URL setting that may contain multiple endpoints separated
+ * by commas (or whitespace/semicolons) for multi-provider failover, e.g.
+ * "https://rpc1.example,https://rpc2.example". An empty value means the
+ * network is unconfigured and is allowed.
+ */
+export const RpcUrlListSchema = z.string().superRefine((value, ctx) => {
+  for (const url of value.split(RPC_URL_SEPARATOR)) {
+    const trimmed = url.trim();
+    if (!trimmed) continue;
+    if (!isValidRpcUrl(trimmed)) {
+      ctx.addIssue({
+        code: "custom",
+        message: `Invalid RPC URL "${trimmed}": expected a comma-separated list of http(s) URLs`,
+      });
+    }
+  }
+});
+
 export const EnvSchema = z.object({
-  MAINNET_RPC_URL: z
-    .string()
-    .url()
-    .default("https://mainnet.stellar.validationcloud.io/v1/placeholder"),
-  TESTNET_RPC_URL: z
-    .string()
-    .url()
-    .default("https://soroban-testnet.stellar.org"),
-  FUTURENET_RPC_URL: z
-    .string()
-    .url()
-    .default("https://rpc-futurenet.stellar.org:443"),
+  // Unconfigured by default: mainnet is only enabled when explicitly set.
+  MAINNET_RPC_URL: RpcUrlListSchema.default(""),
+  TESTNET_RPC_URL: RpcUrlListSchema.default(
+    "https://soroban-testnet.stellar.org",
+  ),
+  FUTURENET_RPC_URL: RpcUrlListSchema.default(
+    "https://rpc-futurenet.stellar.org:443",
+  ),
   MAINNET_SECRET_KEY: z.string().default(""),
   TESTNET_SECRET_KEY: z.string().default(""),
   FUTURENET_SECRET_KEY: z.string().default(""),
