@@ -936,6 +936,7 @@ exports[`endpoint response shape snapshots matches parsed openapi.yaml schema sn
                   "status": {
                     "enum": [
                       "healthy",
+                      "degraded",
                       "unhealthy",
                     ],
                     "type": "string",
@@ -965,6 +966,7 @@ exports[`endpoint response shape snapshots matches parsed openapi.yaml schema sn
           "status": {
             "enum": [
               "ready",
+              "degraded",
               "not ready",
             ],
             "type": "string",

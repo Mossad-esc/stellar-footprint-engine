@@ -40,7 +40,7 @@ When fallback is active, the service logs a warning such as:
 The readiness probe `GET /health/ready` reports Redis connectivity accurately:
 
 - Redis reachable → `redis: "healthy"`, overall status `ready`.
-- Redis unreachable with `ALLOW_CACHE_FALLBACK=true` → `redis: "degraded"`, but the service still reports ready and serves traffic.
+- Redis unreachable with `ALLOW_CACHE_FALLBACK=true` → `redis: "degraded"`, but the service reports `degraded` (HTTP 200) and keeps serving traffic.
 - Redis unreachable with `ALLOW_CACHE_FALLBACK=false` → readiness fails.
 
 ---
