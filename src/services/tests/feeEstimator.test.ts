@@ -1,6 +1,7 @@
 import * as StellarSdk from "@stellar/stellar-sdk";
 
 import { getRpcServer } from "../../config/stellar";
+import { AppError } from "../../utils/AppError";
 import { estimateFee, estimateFeeDetailed } from "../feeEstimator";
 
 // ── Mocks ────────────────────────────────────────────────────────────────────
@@ -274,6 +275,24 @@ describe("estimateFee", () => {
 
     expect(result.resourceFee).toBe("1310025");
   });
+
+  it.each(["-100", "abc", "1.5", ""])(
+    "rejects invalid cpuInsns value %p with a 400 AppError",
+    async (cpuInsns) => {
+      const promise = estimateFee(cpuInsns, "8192", "testnet");
+      await expect(promise).rejects.toBeInstanceOf(AppError);
+      await expect(promise).rejects.toMatchObject({ statusCode: 400 });
+    },
+  );
+
+  it.each(["-100", "abc", "1.5", ""])(
+    "rejects invalid memBytes value %p with a 400 AppError",
+    async (memBytes) => {
+      const promise = estimateFeeDetailed("10000", memBytes, "testnet");
+      await expect(promise).rejects.toBeInstanceOf(AppError);
+      await expect(promise).rejects.toMatchObject({ statusCode: 400 });
+    },
+  );
 });
 
 describe("estimateFeeDetailed", () => {
@@ -508,6 +527,45 @@ describe("maintenance operation fees", () => {
       latestLedger: 12345,
     });
   }
+  it("returns a maintenance breakdown for restore in estimateFeeDetailed", async () => {
+    simulation(1024, "10000");
+    const result = await estimateFeeDetailed("0", "0", "testnet", {
+      operationType: "restore",
+      footprint: { readOnly: [], readWrite: [instance, code] },
+    });
+
+    expect(result.baseFee).toBe("100");
+    expect(result.inclusionFee).toBe("100");
+    expect(result.resourceFee).toBe("10000");
+    expect(result.totalStroops).toBe("10100");
+    expect(result.totalXlm).toBe("0.0010100");
+    const componentSum =
+      BigInt(result.breakdown.cpuFee) +
+      BigInt(result.breakdown.memoryFee) +
+      BigInt(result.breakdown.readFee) +
+      BigInt(result.breakdown.overheadFee);
+    expect(componentSum).toBe(BigInt(result.resourceFee));
+  });
+
+  it("returns a maintenance breakdown for extend in estimateFeeDetailed", async () => {
+    simulation(0, "5000", false);
+    const result = await estimateFeeDetailed("0", "0", "testnet", {
+      operationType: "extend",
+      footprint: { readOnly: [instance, code], readWrite: [] },
+      extendTo: 4096,
+    });
+
+    expect(result.baseFee).toBe("100");
+    expect(result.resourceFee).toBe("5000");
+    expect(result.totalStroops).toBe("5100");
+    const componentSum =
+      BigInt(result.breakdown.cpuFee) +
+      BigInt(result.breakdown.memoryFee) +
+      BigInt(result.breakdown.readFee) +
+      BigInt(result.breakdown.overheadFee);
+    expect(componentSum).toBe(BigInt(result.resourceFee));
+  });
+
   it.each([1024, 8192])(
     "prices restoring %i bytes using current network write rates and RPC rent",
     async (bytes) => {

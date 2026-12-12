@@ -1,9 +1,10 @@
 import * as StellarSdk from "@stellar/stellar-sdk";
 
+import { getRpcServer, Network, getNetworkConfig } from "../config/stellar";
+import { AppError } from "../utils/AppError";
+import { sanitizeRpcError } from "../utils/rpcErrorSanitizer";
 import { calculateFootprintStats } from "./footprintExtractor";
 import { getRestorePreamble } from "./restorer";
-import { getRpcServer, Network, getNetworkConfig } from "../config/stellar";
-import { sanitizeRpcError } from "../utils/rpcErrorSanitizer";
 
 // Stellar fee constants (CAP-0046)
 // 1 XLM = 10_000_000 stroops
@@ -104,6 +105,16 @@ function estimateResourceFeeDetailed(
 }
 
 /**
+ * Parse a Soroban resource value, rejecting negatives and non-integers.
+ */
+function parseResourceValue(value: string, field: string): bigint {
+  if (typeof value !== "string" || !/^\d+$/.test(value)) {
+    throw new AppError(`${field} must be a non-negative integer string`, 400);
+  }
+  return BigInt(value);
+}
+
+/**
  * Estimate fees for a Soroban transaction given simulation cost output.
  */
 export async function estimateFee(
@@ -112,11 +123,11 @@ export async function estimateFee(
   network: Network = "testnet",
   options: FeeEstimateOptions = {},
 ): Promise<FeeEstimate> {
+  const cpu = parseResourceValue(cpuInsns, "cpuInsns");
+  const mem = parseResourceValue(memBytes, "memBytes");
   if (options.operationType && options.operationType !== "invoke") {
     return estimateMaintenanceFee(network, options);
   }
-  const cpu = BigInt(cpuInsns);
-  const mem = BigInt(memBytes);
 
   const [baseFee, resourceFee] = await Promise.all([
     fetchRecommendedInclusionFee(network),
@@ -147,8 +158,24 @@ export async function estimateFeeDetailed(
   network: Network = "testnet",
   options: FeeEstimateOptions = {},
 ): Promise<DetailedFeeBreakdown> {
-  const cpu = BigInt(cpuInsns);
-  const mem = BigInt(memBytes);
+  const cpu = parseResourceValue(cpuInsns, "cpuInsns");
+  const mem = parseResourceValue(memBytes, "memBytes");
+  if (options.operationType && options.operationType !== "invoke") {
+    const maintenance = await estimateMaintenanceFee(network, options);
+    return {
+      baseFee: maintenance.baseFee,
+      resourceFee: maintenance.resourceFee,
+      inclusionFee: maintenance.baseFee,
+      totalStroops: maintenance.totalFee,
+      totalXlm: maintenance.feeInXLM,
+      breakdown: {
+        cpuFee: maintenance.breakdown?.otherResourceFee ?? "0",
+        memoryFee: maintenance.breakdown?.writeFee ?? "0",
+        readFee: "0",
+        overheadFee: maintenance.breakdown?.refundableFee ?? "0",
+      },
+    };
+  }
 
   const [inclusionFee, resourceBreakdown] = await Promise.all([
     fetchRecommendedInclusionFee(network),
