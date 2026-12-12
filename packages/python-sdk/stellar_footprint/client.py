@@ -27,11 +27,14 @@ import httpx
 
 from .exceptions import StellarFootprintError, ServiceError
 from .models import (
+    DecodeResult,
+    DetailedFeeBreakdown,
     FeeEstimate,
     Footprint,
     FootprintDiff,
     Network,
     SimulationResult,
+    XdrType,
 )
 
 
@@ -149,7 +152,7 @@ class StellarFootprintClient:
         cpu_insns: str,
         mem_bytes: str,
         network: Optional[Network] = None,
-    ) -> FeeEstimate:
+    ) -> DetailedFeeBreakdown:
         """
         Fetch the detailed fee/cost breakdown via the GET endpoint.
         """
@@ -160,19 +163,25 @@ class StellarFootprintClient:
             "network": net,
         }
         data = self._get("/api/v1/simulate/cost-breakdown", params)
-        return FeeEstimate.model_validate(data)
+        return DetailedFeeBreakdown.model_validate(data)
 
-    def decode(self, xdr: str, xdr_type: str = "TransactionEnvelope") -> Any:
+    def decode(
+        self,
+        xdr: str,
+        xdr_type: XdrType = XdrType.TRANSACTION,
+    ) -> DecodeResult:
         """
-        Decode an XDR string to a human-readable Python dict.
+        Decode an XDR string into a typed result.
 
         Parameters
         ----------
         xdr:      Base64-encoded XDR string.
-        xdr_type: XDR type hint (e.g. ``"TransactionEnvelope"``, ``"LedgerKey"``).
+        xdr_type: One of ``transaction``, ``operation``, ``ledger_key`` or
+                  ``auth_entry`` (defaults to ``XdrType.TRANSACTION``).
         """
-        params = {"xdr": xdr, "type": xdr_type}
-        return self._get("/api/v1/decode", params)
+        params = {"xdr": xdr, "type": XdrType(xdr_type).value}
+        data = self._get("/api/v1/decode", params)
+        return DecodeResult.model_validate(data)
 
     def diff(
         self,

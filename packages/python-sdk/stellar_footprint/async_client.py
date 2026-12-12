@@ -26,10 +26,13 @@ import httpx
 
 from .exceptions import StellarFootprintError, ServiceError
 from .models import (
+    DecodeResult,
+    DetailedFeeBreakdown,
     FeeEstimate,
     FootprintDiff,
     Network,
     SimulationResult,
+    XdrType,
 )
 
 
@@ -135,21 +138,26 @@ class AsyncStellarFootprintClient:
         cpu_insns: str,
         mem_bytes: str,
         network: Optional[Network] = None,
-    ) -> FeeEstimate:
+    ) -> DetailedFeeBreakdown:
         """
         Fetch the detailed fee/cost breakdown via the GET endpoint.
         """
         net = (network or self.network).value
         params = {"cpuInsns": cpu_insns, "memBytes": mem_bytes, "network": net}
         data = await self._get("/api/v1/simulate/cost-breakdown", params)
-        return FeeEstimate.model_validate(data)
+        return DetailedFeeBreakdown.model_validate(data)
 
-    async def decode(self, xdr: str, xdr_type: str = "TransactionEnvelope") -> Any:
+    async def decode(
+        self,
+        xdr: str,
+        xdr_type: XdrType = XdrType.TRANSACTION,
+    ) -> DecodeResult:
         """
-        Decode an XDR string to a human-readable Python dict.
+        Decode an XDR string into a typed result.
         """
-        params = {"xdr": xdr, "type": xdr_type}
-        return await self._get("/api/v1/decode", params)
+        params = {"xdr": xdr, "type": XdrType(xdr_type).value}
+        data = await self._get("/api/v1/decode", params)
+        return DecodeResult.model_validate(data)
 
     async def diff(
         self,

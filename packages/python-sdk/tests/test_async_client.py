@@ -12,7 +12,14 @@ import httpx
 
 from stellar_footprint import AsyncStellarFootprintClient, Network
 from stellar_footprint.exceptions import ServiceError, StellarFootprintError
-from stellar_footprint.models import SimulationResult, FeeEstimate, FootprintDiff
+from stellar_footprint.models import (
+    DecodeResult,
+    DetailedFeeBreakdown,
+    FeeEstimate,
+    FootprintDiff,
+    SimulationResult,
+    XdrType,
+)
 
 
 BASE = "http://localhost:3000"
@@ -134,6 +141,58 @@ async def test_async_diff():
 
     assert isinstance(diff, FootprintDiff)
     assert len(diff.added.read_only) == 1
+
+
+@respx.mock
+async def test_async_decode_returns_decode_result():
+    route = respx.get(f"{BASE}/api/v1/decode").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "success": True,
+                "type": "transaction",
+                "decoded": {"_fee": 100},
+            },
+        )
+    )
+
+    async with AsyncStellarFootprintClient(base_url=BASE) as client:
+        decoded = await client.decode(xdr="AAABBB")
+
+    assert isinstance(decoded, DecodeResult)
+    assert decoded.type is XdrType.TRANSACTION
+    assert route.calls[0].request.url.params["type"] == "transaction"
+
+
+@respx.mock
+async def test_async_cost_breakdown_returns_detailed_fee_breakdown():
+    respx.get(f"{BASE}/api/v1/simulate/cost-breakdown").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "baseFee": "100",
+                "resourceFee": "50000",
+                "inclusionFee": "100",
+                "totalStroops": "50100",
+                "totalXlm": "0.0050100",
+                "breakdown": {
+                    "cpuFee": "25000",
+                    "memoryFee": "15000",
+                    "readFee": "5000",
+                    "overheadFee": "5000",
+                },
+            },
+        )
+    )
+
+    async with AsyncStellarFootprintClient(base_url=BASE) as client:
+        breakdown = await client.cost_breakdown(
+            cpu_insns="100000", mem_bytes="5000"
+        )
+
+    assert isinstance(breakdown, DetailedFeeBreakdown)
+    assert breakdown.inclusion_fee == "100"
+    assert breakdown.breakdown.memory_fee == "15000"
 
 
 @respx.mock
