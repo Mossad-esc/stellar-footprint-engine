@@ -3,6 +3,7 @@ import express, { Express } from "express";
 import request from "supertest";
 
 import * as cacheModule from "../../services/cache";
+import type { CacheService } from "../../services/cache";
 import { rpcCircuitBreaker } from "../../utils/circuitBreaker";
 import router from "../routes";
 
@@ -72,16 +73,21 @@ describe("Health Endpoints", () => {
       // Mock cache as healthy - store the value and return it
       let storedValue: string | null = null;
       const mockCache = {
-        backend: "redis" as const,
-        get: jest.fn().mockImplementation(() => Promise.resolve(storedValue)),
-        set: jest.fn().mockImplementation((_key: string, value: string) => {
-          storedValue = value;
+        backend: "redis",
+        staleWhileRevalidate: false,
+        getWithMeta: jest.fn((_key: string) => Promise.resolve(null)),
+        invalidateContractCache: jest.fn((_key: string) => Promise.resolve(0)),
+        get: jest.fn((_key: string) => Promise.resolve(storedValue)),
+        set: jest.fn((_key: string, value: unknown, _ttlMs: number) => {
+          storedValue = value as string;
           return Promise.resolve();
         }),
-        delete: jest.fn().mockResolvedValue(undefined),
-        flush: jest.fn().mockResolvedValue(undefined),
+        delete: jest.fn((_key: string) => Promise.resolve()),
+        flush: jest.fn(() => Promise.resolve()),
       };
-      jest.spyOn(cacheModule, "getCache").mockReturnValue(mockCache);
+      jest
+        .spyOn(cacheModule, "getCache")
+        .mockReturnValue(mockCache as unknown as CacheService);
 
       // Mock circuit breaker as healthy
       (rpcCircuitBreaker.getState as jest.Mock).mockReturnValue({
@@ -111,13 +117,22 @@ describe("Health Endpoints", () => {
     it("should return 503 when cache is unhealthy", async () => {
       // Mock cache as unhealthy
       const mockCache = {
-        backend: "redis" as const,
-        get: jest.fn().mockRejectedValue(new Error("Redis connection failed")),
-        set: jest.fn().mockRejectedValue(new Error("Redis connection failed")),
-        delete: jest.fn().mockResolvedValue(undefined),
-        flush: jest.fn().mockResolvedValue(undefined),
+        backend: "redis",
+        staleWhileRevalidate: false,
+        getWithMeta: jest.fn((_key: string) => Promise.resolve(null)),
+        invalidateContractCache: jest.fn((_key: string) => Promise.resolve(0)),
+        get: jest.fn((_key: string) =>
+          Promise.reject(new Error("Redis connection failed")),
+        ),
+        set: jest.fn((_key: string, _value: unknown, _ttlMs: number) =>
+          Promise.reject(new Error("Redis connection failed")),
+        ),
+        delete: jest.fn((_key: string) => Promise.resolve()),
+        flush: jest.fn(() => Promise.resolve()),
       };
-      jest.spyOn(cacheModule, "getCache").mockReturnValue(mockCache);
+      jest
+        .spyOn(cacheModule, "getCache")
+        .mockReturnValue(mockCache as unknown as CacheService);
 
       // Mock circuit breaker as healthy
       (rpcCircuitBreaker.getState as jest.Mock).mockReturnValue({
@@ -146,16 +161,21 @@ describe("Health Endpoints", () => {
       // Mock cache as healthy
       let storedValue: string | null = null;
       const mockCache = {
-        backend: "memory" as const,
-        get: jest.fn().mockImplementation(() => Promise.resolve(storedValue)),
-        set: jest.fn().mockImplementation((_key: string, value: string) => {
-          storedValue = value;
+        backend: "memory",
+        staleWhileRevalidate: false,
+        getWithMeta: jest.fn((_key: string) => Promise.resolve(null)),
+        invalidateContractCache: jest.fn((_key: string) => Promise.resolve(0)),
+        get: jest.fn((_key: string) => Promise.resolve(storedValue)),
+        set: jest.fn((_key: string, value: unknown, _ttlMs: number) => {
+          storedValue = value as string;
           return Promise.resolve();
         }),
-        delete: jest.fn().mockResolvedValue(undefined),
-        flush: jest.fn().mockResolvedValue(undefined),
+        delete: jest.fn((_key: string) => Promise.resolve()),
+        flush: jest.fn(() => Promise.resolve()),
       };
-      jest.spyOn(cacheModule, "getCache").mockReturnValue(mockCache);
+      jest
+        .spyOn(cacheModule, "getCache")
+        .mockReturnValue(mockCache as unknown as CacheService);
 
       // Mock circuit breaker as open
       (rpcCircuitBreaker.getState as jest.Mock).mockReturnValue({
@@ -184,13 +204,22 @@ describe("Health Endpoints", () => {
     it("should return 503 when both checks fail", async () => {
       // Mock cache as unhealthy
       const mockCache = {
-        backend: "redis" as const,
-        get: jest.fn().mockRejectedValue(new Error("Connection timeout")),
-        set: jest.fn().mockRejectedValue(new Error("Connection timeout")),
-        delete: jest.fn().mockResolvedValue(undefined),
-        flush: jest.fn().mockResolvedValue(undefined),
+        backend: "redis",
+        staleWhileRevalidate: false,
+        getWithMeta: jest.fn((_key: string) => Promise.resolve(null)),
+        invalidateContractCache: jest.fn((_key: string) => Promise.resolve(0)),
+        get: jest.fn((_key: string) =>
+          Promise.reject(new Error("Connection timeout")),
+        ),
+        set: jest.fn((_key: string, _value: unknown, _ttlMs: number) =>
+          Promise.reject(new Error("Connection timeout")),
+        ),
+        delete: jest.fn((_key: string) => Promise.resolve()),
+        flush: jest.fn(() => Promise.resolve()),
       };
-      jest.spyOn(cacheModule, "getCache").mockReturnValue(mockCache);
+      jest
+        .spyOn(cacheModule, "getCache")
+        .mockReturnValue(mockCache as unknown as CacheService);
 
       // Mock circuit breaker as open
       (rpcCircuitBreaker.getState as jest.Mock).mockReturnValue({
@@ -218,13 +247,22 @@ describe("Health Endpoints", () => {
     it("should return 200 with degraded cache status when Redis is unhealthy but fallback is enabled", async () => {
       // Mock cache as unhealthy (Redis down) but fallback enabled
       const mockCache = {
-        backend: "memory" as const,
-        get: jest.fn().mockRejectedValue(new Error("Redis connection failed")),
-        set: jest.fn().mockRejectedValue(new Error("Redis connection failed")),
-        delete: jest.fn().mockResolvedValue(undefined),
-        flush: jest.fn().mockResolvedValue(undefined),
+        backend: "memory",
+        staleWhileRevalidate: false,
+        getWithMeta: jest.fn((_key: string) => Promise.resolve(null)),
+        invalidateContractCache: jest.fn((_key: string) => Promise.resolve(0)),
+        get: jest.fn((_key: string) =>
+          Promise.reject(new Error("Redis connection failed")),
+        ),
+        set: jest.fn((_key: string, _value: unknown, _ttlMs: number) =>
+          Promise.reject(new Error("Redis connection failed")),
+        ),
+        delete: jest.fn((_key: string) => Promise.resolve()),
+        flush: jest.fn(() => Promise.resolve()),
       };
-      jest.spyOn(cacheModule, "getCache").mockReturnValue(mockCache);
+      jest
+        .spyOn(cacheModule, "getCache")
+        .mockReturnValue(mockCache as unknown as CacheService);
       jest.spyOn(cacheModule, "isCacheFallbackEnabled").mockReturnValue(true);
 
       // Mock circuit breaker as healthy
@@ -253,13 +291,22 @@ describe("Health Endpoints", () => {
     it("should return 503 when Redis is unhealthy and fallback is disabled", async () => {
       // Mock cache as unhealthy (Redis down) with fallback disabled
       const mockCache = {
-        backend: "redis" as const,
-        get: jest.fn().mockRejectedValue(new Error("Redis connection failed")),
-        set: jest.fn().mockRejectedValue(new Error("Redis connection failed")),
-        delete: jest.fn().mockResolvedValue(undefined),
-        flush: jest.fn().mockResolvedValue(undefined),
+        backend: "redis",
+        staleWhileRevalidate: false,
+        getWithMeta: jest.fn((_key: string) => Promise.resolve(null)),
+        invalidateContractCache: jest.fn((_key: string) => Promise.resolve(0)),
+        get: jest.fn((_key: string) =>
+          Promise.reject(new Error("Redis connection failed")),
+        ),
+        set: jest.fn((_key: string, _value: unknown, _ttlMs: number) =>
+          Promise.reject(new Error("Redis connection failed")),
+        ),
+        delete: jest.fn((_key: string) => Promise.resolve()),
+        flush: jest.fn(() => Promise.resolve()),
       };
-      jest.spyOn(cacheModule, "getCache").mockReturnValue(mockCache);
+      jest
+        .spyOn(cacheModule, "getCache")
+        .mockReturnValue(mockCache as unknown as CacheService);
       jest.spyOn(cacheModule, "isCacheFallbackEnabled").mockReturnValue(false);
 
       // Mock circuit breaker as healthy
@@ -289,16 +336,21 @@ describe("Health Endpoints", () => {
       // Mock cache as healthy
       let storedValue: string | null = null;
       const mockCache = {
-        backend: "memory" as const,
-        get: jest.fn().mockImplementation(() => Promise.resolve(storedValue)),
-        set: jest.fn().mockImplementation((_key: string, value: string) => {
-          storedValue = value;
+        backend: "memory",
+        staleWhileRevalidate: false,
+        getWithMeta: jest.fn((_key: string) => Promise.resolve(null)),
+        invalidateContractCache: jest.fn((_key: string) => Promise.resolve(0)),
+        get: jest.fn((_key: string) => Promise.resolve(storedValue)),
+        set: jest.fn((_key: string, value: unknown, _ttlMs: number) => {
+          storedValue = value as string;
           return Promise.resolve();
         }),
-        delete: jest.fn().mockResolvedValue(undefined),
-        flush: jest.fn().mockResolvedValue(undefined),
+        delete: jest.fn((_key: string) => Promise.resolve()),
+        flush: jest.fn(() => Promise.resolve()),
       };
-      jest.spyOn(cacheModule, "getCache").mockReturnValue(mockCache);
+      jest
+        .spyOn(cacheModule, "getCache")
+        .mockReturnValue(mockCache as unknown as CacheService);
 
       // Mock circuit breaker as half-open
       (rpcCircuitBreaker.getState as jest.Mock).mockReturnValue({

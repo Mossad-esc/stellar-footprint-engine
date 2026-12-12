@@ -144,8 +144,8 @@ describe("formatDiffAsMarkdown", () => {
     "renders access changes as a single modified row",
     (before, after, mode) => {
       const diff = footprintDiff(
-        before as FootprintInput,
-        after as FootprintInput,
+        before as unknown as FootprintInput,
+        after as unknown as FootprintInput,
       );
       const original = JSON.stringify(diff);
       const markdown = formatDiffAsMarkdown(diff);

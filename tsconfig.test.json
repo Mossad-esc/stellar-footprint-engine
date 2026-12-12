@@ -4,5 +4,7 @@
     "types": ["jest", "node"],
     "skipLibCheck": true,
     "allowJs": true
-  }
+  },
+  "include": ["src/**/*"],
+  "exclude": ["node_modules", "dist"]
 }

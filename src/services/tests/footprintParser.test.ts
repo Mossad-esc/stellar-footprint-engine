@@ -195,7 +195,7 @@ describe("Stellar Asset Contract metadata", () => {
     expect(
       isSacContract(mainnetId, { code: "XLM" }, StellarSdk.Networks.PUBLIC),
     ).toBe(true);
-    expect(isSacContract("invalid")).toBe(false);
+    expect(isSacContract("invalid", { code: "XLM" })).toBe(false);
     expect(
       isSacContract(mainnetId, { code: "OTHER" }, StellarSdk.Networks.PUBLIC),
     ).toBe(false);

@@ -98,7 +98,7 @@ jest.mock("@services/simulator", () => {
     simulateTransaction: jest.fn(async (xdr: string, network: string) => {
       const cache = getCache();
       const key = buildCacheKey({ xdr, network });
-      const cached = await cache.get<typeof RESULT>(key);
+      const cached = await cache.get(key);
       if (cached) {
         cached.cacheHit = true;
         return cached;

@@ -1,7 +1,11 @@
 import type { FootprintEntry } from "../footprintParser";
+import { LedgerKeyType } from "../footprintParser";
 import { optimizeFootprint } from "../optimizer";
 
-const entry = (xdr: string): FootprintEntry => ({ xdr, type: "ContractData" });
+const entry = (xdr: string): FootprintEntry => ({
+  xdr,
+  type: LedgerKeyType.CONTRACT_DATA,
+});
 
 // Use realistic-looking base64 strings so the canonical comparison is exercised.
 const A = entry("AAAAAAAAAAA=");
