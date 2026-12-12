@@ -141,6 +141,15 @@ networkPolicy:
   ingressNamespace: ingress-nginx
   # -- Ingress controller label value
   ingressController: ingress-nginx
+  # Prometheus scraping on the metrics port
+  monitoring:
+    # -- Allow Prometheus to scrape the metrics port
+    enabled: true
+    # -- Namespace where Prometheus runs
+    namespace: monitoring
+    # -- Label selector for Prometheus pods
+    podSelector:
+      app.kubernetes.io/name: prometheus
 
 # Non-sensitive application configuration (loaded via ConfigMap).
 # These names match the zod-validated schema in src/config/env.ts.
