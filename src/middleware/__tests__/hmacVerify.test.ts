@@ -7,6 +7,7 @@ import { Request, Response, NextFunction } from "express";
 
 import {
   hmacVerify,
+  clearMemoryNonceStore,
   WEBHOOK_SIGNATURE_HEADER,
   REQUEST_TIMESTAMP_HEADER,
   REQUEST_NONCE_HEADER,
@@ -30,16 +31,16 @@ function sign(body: object, secret: string): string {
 }
 
 function makeReqRes(
-  signature?: string,
+  signature?: string | string[],
   body: object = BODY,
-  extraHeaders: Record<string, string> = {},
+  extraHeaders: Record<string, string | string[]> = {},
 ) {
   const res = {
     status: jest.fn().mockReturnThis(),
     json: jest.fn(),
   } as unknown as Response;
 
-  const headers: Record<string, string> = { ...extraHeaders };
+  const headers: Record<string, string | string[]> = { ...extraHeaders };
   if (signature) headers[WEBHOOK_SIGNATURE_HEADER] = signature;
 
   const req = {
@@ -64,10 +65,13 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockSet.mockResolvedValue("OK");
   process.env.WEBHOOK_VERIFY_SECRET = SECRET;
+  clearMemoryNonceStore();
 });
 
 afterEach(() => {
   delete process.env.WEBHOOK_VERIFY_SECRET;
+  delete process.env.ALLOW_CACHE_FALLBACK;
+  clearMemoryNonceStore();
 });
 
 describe("hmacVerify (#342)", () => {
@@ -244,5 +248,122 @@ describe("hmacVerify replay protection (#86)", () => {
       expect.objectContaining({ error: expect.stringContaining("Replay") }),
     );
     expect(next).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("hmacVerify hardening (#321)", () => {
+  it("returns 401 cleanly for a duplicate (array) signature header", async () => {
+    const sig = sign(BODY, SECRET);
+    const { req, res } = makeReqRes([sig, sig], BODY, freshHeaders());
+    await expect(hmacVerify(req, res, next)).resolves.not.toThrow();
+    expect(res.status).toHaveBeenCalledWith(401);
+    expect(next).not.toHaveBeenCalled();
+    expect(mockSet).not.toHaveBeenCalled();
+  });
+
+  it("returns 401 cleanly for duplicate (array) timestamp and nonce headers", async () => {
+    const ts = String(Math.floor(Date.now() / 1000));
+    const byTimestamp = makeReqRes(sign(BODY, SECRET), BODY, {
+      [REQUEST_TIMESTAMP_HEADER]: [ts, ts],
+      [REQUEST_NONCE_HEADER]: crypto.randomUUID(),
+    });
+    await hmacVerify(byTimestamp.req, byTimestamp.res, next);
+    expect(byTimestamp.res.status).toHaveBeenCalledWith(401);
+    expect(next).not.toHaveBeenCalled();
+
+    const byNonce = makeReqRes(sign(BODY, SECRET), BODY, {
+      [REQUEST_TIMESTAMP_HEADER]: ts,
+      [REQUEST_NONCE_HEADER]: [crypto.randomUUID(), crypto.randomUUID()],
+    });
+    await hmacVerify(byNonce.req, byNonce.res, next);
+    expect(byNonce.res.status).toHaveBeenCalledWith(401);
+    expect(next).not.toHaveBeenCalled();
+    expect(mockSet).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 for oversized, too-short, and invalid-charset nonces without calling Redis", async () => {
+    for (const nonce of [
+      "a".repeat(129),
+      "a".repeat(10_000),
+      "short",
+      "bad nonce!",
+      "bad/nonce-value",
+      "bad:nonce-value",
+    ]) {
+      const { req, res } = makeReqRes(
+        sign(BODY, SECRET),
+        BODY,
+        freshHeaders({ [REQUEST_NONCE_HEADER]: nonce }),
+      );
+      await hmacVerify(req, res, next);
+      expect(res.status).toHaveBeenCalledWith(400);
+    }
+    expect(next).not.toHaveBeenCalled();
+    expect(mockSet).not.toHaveBeenCalled();
+  });
+
+  it("accepts a 128-char nonce and an 8-char nonce", async () => {
+    for (const nonce of ["a".repeat(128), "abcd1234"]) {
+      const { req, res } = makeReqRes(
+        sign(BODY, SECRET),
+        BODY,
+        freshHeaders({ [REQUEST_NONCE_HEADER]: nonce }),
+      );
+      await hmacVerify(req, res, next);
+    }
+    expect(next).toHaveBeenCalledTimes(2);
+    expect(mockSet).toHaveBeenCalledTimes(2);
+  });
+
+  it("works via in-memory fallback when Redis is uninitialized and fallback is enabled", async () => {
+    process.env.ALLOW_CACHE_FALLBACK = "true";
+    mockSet.mockRejectedValue(new Error("Redis client is not initialized"));
+    const { req, res } = makeReqRes(sign(BODY, SECRET), BODY, freshHeaders());
+    await hmacVerify(req, res, next);
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(res.status).not.toHaveBeenCalled();
+  });
+
+  it("detects replay through the in-memory fallback", async () => {
+    process.env.ALLOW_CACHE_FALLBACK = "true";
+    mockSet.mockRejectedValue(new Error("Redis client is not initialized"));
+    const nonce = crypto.randomUUID();
+    const first = makeReqRes(
+      sign(BODY, SECRET),
+      BODY,
+      freshHeaders({ [REQUEST_NONCE_HEADER]: nonce }),
+    );
+    await hmacVerify(first.req, first.res, next);
+    expect(next).toHaveBeenCalledTimes(1);
+
+    const second = makeReqRes(
+      sign(BODY, SECRET),
+      BODY,
+      freshHeaders({ [REQUEST_NONCE_HEADER]: nonce }),
+    );
+    await hmacVerify(second.req, second.res, next);
+    expect(second.res.status).toHaveBeenCalledWith(401);
+    expect(second.res.json).toHaveBeenCalledWith(
+      expect.objectContaining({ error: expect.stringContaining("Replay") }),
+    );
+    expect(next).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns 503 when Redis is uninitialized and fallback is disabled", async () => {
+    process.env.ALLOW_CACHE_FALLBACK = "false";
+    mockSet.mockRejectedValue(new Error("Redis client is not initialized"));
+    const { req, res } = makeReqRes(sign(BODY, SECRET), BODY, freshHeaders());
+    await hmacVerify(req, res, next);
+    expect(res.status).toHaveBeenCalledWith(503);
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it("returns 503 when Redis throws and fallback is disabled", async () => {
+    process.env.ALLOW_CACHE_FALLBACK = "false";
+    mockSet.mockRejectedValue(new Error("connection refused"));
+    const { req, res } = makeReqRes(sign(BODY, SECRET), BODY, freshHeaders());
+    await hmacVerify(req, res, next);
+    expect(res.status).toHaveBeenCalledWith(503);
+    expect(next).not.toHaveBeenCalled();
   });
 });
