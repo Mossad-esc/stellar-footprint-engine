@@ -85,6 +85,22 @@ function handleMessage(ws: WsLike, raw: string): void {
     return;
   }
 
+  // JSON.parse happily returns primitives ("null", "123") and arrays; only
+  // plain objects are valid frames. Accessing .action on those would throw
+  // an uncaught TypeError inside the message listener and crash the process.
+  if (!msg || typeof msg !== "object" || Array.isArray(msg)) {
+    sendJson(ws, { type: "error", message: "Message must be a JSON object" });
+    return;
+  }
+
+  // Echo an optional client-supplied correlation id on replies so clients
+  // can match concurrent responses to requests.
+  const requestId = msg.id;
+  const echoId =
+    typeof requestId === "string" || typeof requestId === "number"
+      ? { id: requestId }
+      : {};
+
   const action = msg.action as string | undefined;
 
   switch (action) {
@@ -94,6 +110,7 @@ function handleMessage(ws: WsLike, raw: string): void {
         sendJson(ws, {
           type: "error",
           message: "Unknown channel. Valid channels: simulate, network_status",
+          ...echoId,
         });
         return;
       }
@@ -117,18 +134,20 @@ function handleMessage(ws: WsLike, raw: string): void {
         sendJson(ws, {
           type: "simulation_error",
           error: "Missing required field: xdr",
+          ...echoId,
         });
         return;
       }
 
       simulateTransaction(xdr, network)
         .then((result) => {
-          sendJson(ws, { type: "simulation_result", ...result });
+          sendJson(ws, { type: "simulation_result", ...result, ...echoId });
         })
         .catch((err: unknown) => {
           sendJson(ws, {
             type: "simulation_error",
             error: err instanceof Error ? err.message : "Simulation failed",
+            ...echoId,
           });
         });
       break;
@@ -138,6 +157,7 @@ function handleMessage(ws: WsLike, raw: string): void {
       sendJson(ws, {
         type: "error",
         message: `Unknown action: ${String(action)}`,
+        ...echoId,
       });
   }
 }

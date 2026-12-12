@@ -279,6 +279,63 @@ describe("attachWsGateway", () => {
       const reply = JSON.parse(ws.sent[0]) as { type: string };
       expect(reply.type).toBe("error");
     });
+
+    it.each(["null", "123", "[]", '"foo"'])(
+      "returns a graceful error for JSON primitive %s without throwing",
+      (primitive) => {
+        ws.emit("message", primitive);
+        expect(ws.sent.length).toBeGreaterThan(0);
+        const reply = JSON.parse(ws.sent[0]) as { type: string; message: string };
+        expect(reply.type).toBe("error");
+        expect(reply.message).toMatch(/JSON object/i);
+      },
+    );
+
+    it("echoes a string correlation id on simulation_result", async () => {
+      ws.emit(
+        "message",
+        JSON.stringify({
+          action: "simulate",
+          id: "req-1",
+          xdr: "AAAA==",
+          network: "testnet",
+        }),
+      );
+      await new Promise((r) => setImmediate(r));
+      const reply = JSON.parse(ws.sent[ws.sent.length - 1]) as {
+        type: string;
+        id: string;
+      };
+      expect(reply.type).toBe("simulation_result");
+      expect(reply.id).toBe("req-1");
+    });
+
+    it("echoes a numeric correlation id on simulation_error", async () => {
+      mockSimulate.mockRejectedValueOnce(new Error("RPC failure"));
+      ws.emit(
+        "message",
+        JSON.stringify({ action: "simulate", id: 42, xdr: "AAAA==" }),
+      );
+      await new Promise((r) => setImmediate(r));
+      const reply = JSON.parse(ws.sent[ws.sent.length - 1]) as {
+        type: string;
+        id: number;
+        error: string;
+      };
+      expect(reply.type).toBe("simulation_error");
+      expect(reply.id).toBe(42);
+      expect(reply.error).toMatch(/RPC failure/);
+    });
+
+    it("echoes the correlation id on error frames for unknown actions", () => {
+      ws.emit(
+        "message",
+        JSON.stringify({ action: "unknown_action", id: "req-2" }),
+      );
+      const reply = JSON.parse(ws.sent[0]) as { type: string; id: string };
+      expect(reply.type).toBe("error");
+      expect(reply.id).toBe("req-2");
+    });
   });
 
   describe("network_status broadcasting", () => {
