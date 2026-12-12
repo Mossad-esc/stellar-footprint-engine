@@ -120,6 +120,9 @@ helm upgrade stellar-footprint charts/stellar-footprint-service \
 | `podDisruptionBudget.enabled` | `true` | Enable PDB |
 | `podDisruptionBudget.minAvailable` | `1` | Min available during disruptions |
 | `networkPolicy.enabled` | `true` | Restrict ingress/egress |
+| `networkPolicy.monitoring.enabled` | `true` | Allow Prometheus to scrape the metrics port |
+| `networkPolicy.monitoring.namespace` | `monitoring` | Namespace where Prometheus runs |
+| `networkPolicy.monitoring.podSelector` | `app.kubernetes.io/name: prometheus` | Label selector for Prometheus pods |
 | `redis.enabled` | `false` | Set REDIS_URL and allow egress to Redis |
 | `config.*` | See `values.yaml` | Non-sensitive env vars (ConfigMap) |
 | `secrets.*` | See `values.yaml` | Sensitive env vars (Secret) |
