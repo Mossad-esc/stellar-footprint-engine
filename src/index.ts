@@ -10,6 +10,7 @@ initTracing();
 
 const _startupBegin = process.hrtime.bigint();
 
+import type { Server as HttpServer } from "http";
 import path from "path";
 import zlib from "zlib";
 
@@ -445,6 +446,54 @@ app.use("/api/*path", (req, res) => {
 
 app.use(errorHandler);
 
+/**
+ * Build the graceful-shutdown handler for the HTTP server.
+ *
+ * On the first signal the HTTP server is closed, then pending
+ * OpenTelemetry spans are flushed via `shutdownTracing()` alongside the
+ * cache and counter-store cleanup, and only then is the process exit
+ * requested. Exported as a factory so the shutdown wiring can be unit
+ * tested without binding a real server (the `require.main === module`
+ * guard below keeps importing this module side-effect free).
+ */
+export function createGracefulShutdownHandler(
+  server: Pick<HttpServer, "close">,
+): (signal: string) => void {
+  let isShuttingDown = false;
+
+  return (signal: string) => {
+    if (isShuttingDown) return;
+    isShuttingDown = true;
+    logger.info(`${signal} received, shutting down gracefully`);
+
+    const forceExitTimer = setTimeout(() => {
+      logger.warn("Forced exit after 10s shutdown timeout");
+      process.exit(1);
+    }, 10_000);
+    forceExitTimer.unref();
+
+    server.close(async (err) => {
+      clearTimeout(forceExitTimer);
+      if (err) {
+        logger.error({ err }, "Error closing HTTP server");
+      }
+
+      try {
+        await Promise.allSettled([
+          closeCache(),
+          closeCounterStore(),
+          shutdownTracing(),
+        ]);
+        logger.info("Redis connections closed, exiting");
+      } catch (cleanupErr) {
+        logger.error({ err: cleanupErr }, "Error during shutdown cleanup");
+      }
+
+      process.exit(err ? 1 : 0);
+    });
+  };
+}
+
 if (require.main === module) {
   const KEEP_ALIVE_TIMEOUT_MS = parseInt(
     process.env.KEEP_ALIVE_TIMEOUT_MS || "65000",
@@ -499,35 +548,7 @@ if (require.main === module) {
   server.keepAliveTimeout = KEEP_ALIVE_TIMEOUT_MS;
   server.headersTimeout = HEADERS_TIMEOUT_MS;
 
-  let isShuttingDown = false;
-
-  const shutdown = (signal: string) => {
-    if (isShuttingDown) return;
-    isShuttingDown = true;
-    logger.info(`${signal} received, shutting down gracefully`);
-
-    const forceExitTimer = setTimeout(() => {
-      logger.warn("Forced exit after 10s shutdown timeout");
-      process.exit(1);
-    }, 10_000);
-    forceExitTimer.unref();
-
-    server.close(async (err) => {
-      clearTimeout(forceExitTimer);
-      if (err) {
-        logger.error({ err }, "Error closing HTTP server");
-      }
-
-      try {
-        await Promise.allSettled([closeCache(), closeCounterStore()]);
-        logger.info("Redis connections closed, exiting");
-      } catch (cleanupErr) {
-        logger.error({ err: cleanupErr }, "Error during shutdown cleanup");
-      }
-
-      process.exit(err ? 1 : 0);
-    });
-  };
+  const shutdown = createGracefulShutdownHandler(server);
 
   process.on("SIGTERM", () => shutdown("SIGTERM"));
   process.on("SIGINT", () => shutdown("SIGINT"));
