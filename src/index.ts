@@ -436,7 +436,10 @@ app.use("/api/v1", apiKeyAuth, routes);
 
 app.use("/api/*path", (req, res) => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const _p = ((req.params as any)["0"] ?? (req.params as any)["path"]) || "";
+  const rawPath = (req.params as any)["0"] ?? (req.params as any)["path"];
+  // Express 5 wildcard params are string[] for multi-segment URLs; joining
+  // with "/" avoids the comma-delimited coercion ("simulate,supported-networks").
+  const _p = Array.isArray(rawPath) ? rawPath.join("/") : (rawPath ?? "");
   res.redirect(
     308,
     `/api/v1/${_p}${req.url.includes("?") ? req.url.slice(req.url.indexOf("?")) : ""}`,
