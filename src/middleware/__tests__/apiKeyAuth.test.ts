@@ -64,6 +64,30 @@ describe("apiKeyAuth middleware", () => {
     }
   });
 
+  it("does not exempt /health-admin from apiKeyAuth when API_KEYS is set", () => {
+    process.env.API_KEYS = "secret-key-1";
+    const res = makeRes();
+    const next: NextFunction = jest.fn();
+
+    apiKeyAuth(makeReq("/health-admin"), res, next);
+
+    expect(next).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(401);
+  });
+
+  it("marks the request as auth-disabled when no keys are configured", () => {
+    delete process.env.API_KEYS;
+    const req = makeReq("/simulate");
+    const next: NextFunction = jest.fn();
+
+    apiKeyAuth(req, makeRes(), next);
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(
+      (req as unknown as { apiKeyAuthDisabled?: boolean }).apiKeyAuthDisabled,
+    ).toBe(true);
+  });
+
   it("rejects missing credentials with 401, WWW-Authenticate, and UNAUTHORIZED code", () => {
     process.env.API_KEYS = "secret-key-1";
     const res = makeRes();
@@ -255,6 +279,35 @@ describe("apiKeyAuth middleware", () => {
       expect(
         (req as unknown as { apiKeyScopes?: string[] }).apiKeyScopes,
       ).toEqual(["*"]);
+    });
+  });
+
+  describe("requireScope fail-closed", () => {
+    it("returns 401 when requireScope is used without apiKeyAuth", () => {
+      const req = makeReq("/simulate");
+      const res = makeRes();
+      const next: NextFunction = jest.fn();
+
+      requireScope("admin")(req, res, next);
+
+      expect(next).not.toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(401);
+      expect(res.json).toHaveBeenCalledWith({
+        success: false,
+        error: "Unauthorized: API key authentication middleware did not run",
+        code: ErrorCode.UNAUTHORIZED,
+      });
+    });
+
+    it("allows requireScope through when apiKeyAuth disabled auth (no keys configured)", () => {
+      delete process.env.API_KEYS;
+      const req = makeReq("/simulate");
+      apiKeyAuth(req, makeRes(), jest.fn());
+
+      const scopeNext: NextFunction = jest.fn();
+      requireScope("admin")(req, makeRes(), scopeNext);
+
+      expect(scopeNext).toHaveBeenCalledTimes(1);
     });
   });
 });

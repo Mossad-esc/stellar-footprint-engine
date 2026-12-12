@@ -271,6 +271,8 @@ declare global {
     interface Request {
       /** Scopes granted to the authenticated API key, attached by apiKeyAuth. */
       apiKeyScopes?: string[];
+      /** Set by apiKeyAuth when no keys are configured (auth disabled). */
+      apiKeyAuthDisabled?: boolean;
     }
   }
 }

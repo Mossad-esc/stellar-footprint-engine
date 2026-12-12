@@ -13,6 +13,7 @@ declare global {
   namespace Express {
     interface Request {
       apiKeyScopes?: string[];
+      apiKeyAuthDisabled?: boolean;
     }
   }
 }
@@ -142,11 +143,16 @@ export function apiKeyAuth(
 
   // If no keys configured, auth is disabled — allow all requests
   if (validKeys.length === 0) {
+    req.apiKeyAuthDisabled = true;
     return next();
   }
 
   // Health and public OpenAPI spec endpoints are exempt
-  if (req.path.startsWith("/health") || req.path === "/openapi.json") {
+  if (
+    req.path === "/health" ||
+    req.path.startsWith("/health/") ||
+    req.path === "/openapi.json"
+  ) {
     return next();
   }
 
@@ -174,10 +180,22 @@ export function apiKeyAuth(
  * Middleware factory enforcing that the authenticated API key carries the
  * required scope. Must run after `apiKeyAuth`.
  * Returns 403 Forbidden with a descriptive envelope when the scope is missing.
+ * Returns 401 when `apiKeyAuth` did not run (fail closed).
  */
 export function requireScope(scope: string) {
   return (req: Request, res: Response, next: NextFunction): void => {
     const scopes = req.apiKeyScopes;
+
+    // Fail closed: if apiKeyAuth did not run, there are no scopes to check
+    // against, so deny access instead of silently allowing the route.
+    if (!scopes && !req.apiKeyAuthDisabled) {
+      res.status(HTTP_STATUS.UNAUTHORIZED).json({
+        success: false,
+        error: "Unauthorized: API key authentication middleware did not run",
+        code: ErrorCode.UNAUTHORIZED,
+      });
+      return;
+    }
 
     // Auth disabled (no keys configured) — allow through
     if (!scopes) {
