@@ -125,8 +125,35 @@ function buildCorsOptions(): cors.CorsOptions {
     credentials: allowCredentials,
     maxAge: CORS_MAX_AGE_SECONDS,
     allowedHeaders: allowAuthorizationHeader
-      ? ["Content-Type", "Authorization", "X-API-Key", "X-Request-Id"]
-      : ["Content-Type", "X-API-Key", "X-Request-Id"],
+      ? [
+          "Content-Type",
+          "Authorization",
+          "X-API-Key",
+          "X-Request-Id",
+          "X-Admin-Key",
+          "If-None-Match",
+          "Cache-Control",
+          "Accept-Language",
+        ]
+      : [
+          "Content-Type",
+          "X-API-Key",
+          "X-Request-Id",
+          "X-Admin-Key",
+          "If-None-Match",
+          "Cache-Control",
+          "Accept-Language",
+        ],
+    exposedHeaders: [
+      "X-Cache",
+      "X-Simulation-Mode",
+      "X-Request-Id",
+      "ETag",
+      "Retry-After",
+      "RateLimit-Limit",
+      "RateLimit-Remaining",
+      "RateLimit-Reset",
+    ],
     optionsSuccessStatus: 204,
   };
 }
