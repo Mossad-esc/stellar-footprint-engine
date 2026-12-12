@@ -218,4 +218,67 @@ describe("sanitizeRpcError", () => {
       });
     });
   });
+  describe("URL, IP and cycle handling", () => {
+    it("leaks no host, port, credentials or query from a full URL", () => {
+      const result = sanitizeRpcError(
+        "https://user:pass@10.0.0.5:8000/v1/abc?key=secret",
+      );
+      for (const leak of [
+        "user",
+        "pass",
+        "10.0.0.5",
+        "8000",
+        "key",
+        "secret",
+        "abc",
+      ]) {
+        expect(result.message).not.toContain(leak);
+      }
+    });
+
+    it("strips a URL embedded in a longer message", () => {
+      const result = sanitizeRpcError(
+        "request to https://rpc.internal:8443/path?api_key=xyz failed",
+      );
+      expect(result.message).not.toContain("rpc.internal");
+      expect(result.message).not.toContain("8443");
+      expect(result.message).not.toContain("api_key");
+      expect(result.message).not.toContain("xyz");
+    });
+
+    it("scrubs bare IPv4 and IPv6 addresses from unrecognized messages", () => {
+      const v4 = sanitizeRpcError("upstream 192.168.1.20:9000 rejected call");
+      expect(v4.message).not.toContain("192.168.1.20");
+      expect(v4.message).not.toContain("9000");
+      const v6 = sanitizeRpcError("upstream fd00::1 rejected call");
+      expect(v6.message).not.toContain("fd00");
+    });
+
+    it("does not mangle timestamps or Module::path text", () => {
+      expect(sanitizeRpcError("failed at 12:30:45 today").message).toBe(
+        "failed at 12:30:45 today",
+      );
+      expect(sanitizeRpcError("Foo::bar failed").message).toBe(
+        "Foo::bar failed",
+      );
+    });
+
+    it("scrubs bracketed IPv6 with port", () => {
+      const r = sanitizeRpcError("connect to [2001:db8::1]:8080 failed");
+      expect(r.message).toBe("connect to  failed");
+    });
+
+    it("caps the length of unrecognized fallback messages", () => {
+      const result = sanitizeRpcError("x".repeat(5000));
+      expect(result.message.length).toBeLessThanOrEqual(200);
+    });
+
+    it("does not throw on circular error objects", () => {
+      const err: Record<string, unknown> = { code: "E_CYCLE" };
+      err.error = err;
+      err.response = { data: err };
+      expect(() => sanitizeRpcError(err)).not.toThrow();
+      expect(sanitizeRpcError(err).message).toBe("E_CYCLE");
+    });
+  });
 });
