@@ -40,6 +40,7 @@ jest.mock("@middleware/metrics", () => ({
 }));
 
 import { simulateTransaction } from "@services/simulator";
+import { ErrorCode } from "../../constants";
 
 const mockSimulateTransaction = simulateTransaction as jest.MockedFunction<
   typeof simulateTransaction
@@ -282,8 +283,8 @@ describe("POST /api/v1/simulate", () => {
       error: "Transaction exceeded CPU instruction limit.",
       remediation:
         "Consider splitting the operation into multiple transactions or optimizing loops.",
-      resourceExceeded: "cpu_instructions",
-      code: "RESOURCE_LIMIT_EXCEEDED",
+      resourceExceeded: "cpu_instructions" as const,
+      code: ErrorCode.RESOURCE_LIMIT_EXCEEDED,
     };
     mockSimulateTransaction.mockResolvedValueOnce(mockResult);
 
@@ -297,8 +298,8 @@ describe("POST /api/v1/simulate", () => {
       error: "Transaction exceeded CPU instruction limit.",
       remediation:
         "Consider splitting the operation into multiple transactions or optimizing loops.",
-      resourceExceeded: "cpu_instructions",
-      code: "RESOURCE_LIMIT_EXCEEDED",
+      resourceExceeded: "cpu_instructions" as const,
+      code: ErrorCode.RESOURCE_LIMIT_EXCEEDED,
     });
   });
 
@@ -364,7 +365,7 @@ describe("POST /api/v1/simulate", () => {
       type: "invalid_transaction" as const,
       error:
         "Transaction must contain a Soroban operation (invokeHostFunction).",
-      code: "TRANSACTION_MISSING_SOROBAN_OPERATION",
+      code: ErrorCode.TRANSACTION_MISSING_SOROBAN_OPERATION,
     };
     mockSimulateTransaction.mockResolvedValueOnce(mockResult);
 

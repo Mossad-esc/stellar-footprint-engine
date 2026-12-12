@@ -551,7 +551,9 @@ describe("maintenance operation fees", () => {
     });
     expect(result.breakdown?.writeFee).toBe("0");
     expect(result.totalFee).toBe("5100");
-    const tx = mockSimulate.mock.calls.at(-1)?.[0] as StellarSdk.Transaction;
+    const tx = mockSimulate.mock.calls[
+      mockSimulate.mock.calls.length - 1
+    ]?.[0] as StellarSdk.Transaction;
     expect(tx.operations[0]).toMatchObject({
       type: "extendFootprintTtl",
       extendTo: 4096,

@@ -45,6 +45,7 @@ jest.mock("@middleware/metrics", () => ({
 }));
 
 import { simulateTransaction } from "@services/simulator";
+import type { SimulateResult } from "@services/simulator";
 import request from "supertest";
 
 import app from "../index";
@@ -93,7 +94,9 @@ beforeEach(() => jest.clearAllMocks());
 describe("gzip compression (#428)", () => {
   it("compresses large responses (Content-Encoding: gzip)", async () => {
     // Response body will be >> THRESHOLD bytes
-    mockSimulate.mockResolvedValueOnce(makeLargeResult(THRESHOLD * 4));
+    mockSimulate.mockResolvedValueOnce(
+      makeLargeResult(THRESHOLD * 4) as unknown as SimulateResult,
+    );
 
     const res = await request(app)
       .post("/api/v1/simulate")
@@ -105,7 +108,9 @@ describe("gzip compression (#428)", () => {
   });
 
   it("does NOT compress small responses below the threshold", async () => {
-    mockSimulate.mockResolvedValueOnce(makeSmallResult());
+    mockSimulate.mockResolvedValueOnce(
+      makeSmallResult() as unknown as SimulateResult,
+    );
 
     const res = await request(app)
       .post("/api/v1/simulate")
@@ -119,7 +124,9 @@ describe("gzip compression (#428)", () => {
 
   it("respects COMPRESSION_THRESHOLD env var — payload just above threshold is compressed", async () => {
     // Payload slightly above the configured threshold
-    mockSimulate.mockResolvedValueOnce(makeLargeResult(THRESHOLD + 100));
+    mockSimulate.mockResolvedValueOnce(
+      makeLargeResult(THRESHOLD + 100) as unknown as SimulateResult,
+    );
 
     const res = await request(app)
       .post("/api/v1/simulate")
@@ -131,7 +138,9 @@ describe("gzip compression (#428)", () => {
   });
 
   it("does not compress when client does not send Accept-Encoding: gzip", async () => {
-    mockSimulate.mockResolvedValueOnce(makeLargeResult(THRESHOLD * 4));
+    mockSimulate.mockResolvedValueOnce(
+      makeLargeResult(THRESHOLD * 4) as unknown as SimulateResult,
+    );
 
     const res = await request(app)
       .post("/api/v1/simulate")
@@ -145,7 +154,9 @@ describe("gzip compression (#428)", () => {
 
 describe("brotli compression (#38)", () => {
   it("compresses large responses with Content-Encoding: br when Accept-Encoding: br", async () => {
-    mockSimulate.mockResolvedValueOnce(makeLargeResult(THRESHOLD * 4));
+    mockSimulate.mockResolvedValueOnce(
+      makeLargeResult(THRESHOLD * 4) as unknown as SimulateResult,
+    );
 
     const res = await request(app)
       .post("/api/v1/simulate")
@@ -166,7 +177,9 @@ describe("brotli compression (#38)", () => {
   });
 
   it("does not brotli-compress small responses below the threshold", async () => {
-    mockSimulate.mockResolvedValueOnce(makeSmallResult());
+    mockSimulate.mockResolvedValueOnce(
+      makeSmallResult() as unknown as SimulateResult,
+    );
 
     const res = await request(app)
       .post("/api/v1/simulate")

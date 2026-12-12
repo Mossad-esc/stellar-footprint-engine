@@ -861,10 +861,14 @@ describe("multi-sig and threshold authorization", () => {
     mockSimulate.mockResolvedValue({
       ...success(),
       stateChanges: [multiSigAccountState(payer, [0, 1, 2, 3], signers)],
-      result: { auth, retval: StellarSdk.xdr.ScVal.scvVoid() },
+      result: { auth: [auth], retval: StellarSdk.xdr.ScVal.scvVoid() },
     });
     const result = await simulateTransaction(transaction().toXDR());
     const report = result.signerThresholdReports?.[0];
+    expect(report).toBeDefined();
+    if (!report) {
+      throw new Error("expected signer threshold report");
+    }
     expect(report).toMatchObject({
       accountId: payer.publicKey(),
       authorizationLevel: "payment",
@@ -892,7 +896,7 @@ describe("multi-sig and threshold authorization", () => {
     mockSimulate.mockResolvedValue({
       ...success(),
       stateChanges: [multiSigAccountState(payer, [0, 1, 2, 3], signers)],
-      result: { auth, retval: StellarSdk.xdr.ScVal.scvVoid() },
+      result: { auth: [auth], retval: StellarSdk.xdr.ScVal.scvVoid() },
     });
     const result = await simulateTransaction(transaction().toXDR());
     expect(result.signerThresholdReports?.[0]).toMatchObject({
@@ -920,7 +924,7 @@ describe("multi-sig and threshold authorization", () => {
     mockSimulate.mockResolvedValue({
       ...success(),
       stateChanges: [accountState()],
-      result: { auth, retval: StellarSdk.xdr.ScVal.scvVoid() },
+      result: { auth: [auth], retval: StellarSdk.xdr.ScVal.scvVoid() },
     });
     const result = await simulateTransaction(transaction().toXDR());
     expect(result.authEntries?.[0].invocationTree).toMatchObject({

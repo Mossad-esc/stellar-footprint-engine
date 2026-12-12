@@ -139,7 +139,10 @@ describe("attachWsGateway", () => {
         "Server",
       )
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      .mockImplementation(function (this: any, opts: Record<string, unknown>) {
+      .mockImplementation(function (
+        this: any,
+        opts: { path?: string } | undefined,
+      ) {
         lastInstance = new FakeWsServer(opts) as FakeWsServer;
         return lastInstance;
       });

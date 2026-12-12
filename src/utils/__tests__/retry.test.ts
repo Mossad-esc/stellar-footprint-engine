@@ -307,12 +307,10 @@ describe("withRetry", () => {
     const realSetTimeout = global.setTimeout;
     jest
       .spyOn(global, "setTimeout")
-      .mockImplementation(
-        (fn: TimerHandler, ms?: number, ...args: unknown[]) => {
-          if (typeof ms === "number") delays.push(ms);
-          return realSetTimeout(fn as () => void, 0, ...args);
-        },
-      );
+      .mockImplementation((fn: (...args: unknown[]) => void, ms?: number) => {
+        if (typeof ms === "number") delays.push(ms);
+        return realSetTimeout(fn as () => void, 0);
+      });
 
     const maxDelayMs = 500;
     const transientErr = Object.assign(new Error("connect ETIMEDOUT"), {
