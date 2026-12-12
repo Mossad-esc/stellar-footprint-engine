@@ -48,7 +48,7 @@ asyncio.run(main())
 
 | Parameter  | Env variable    | Default                    |
 |------------|-----------------|----------------------------|
-| `base_url` | `SFE_BASE_URL`  | `http://localhost:3000`    |
+| `base_url` | `SFE_BASE_URL`  | `http://localhost:3000` (a trailing `/api/v1` is also accepted) |
 | `api_key`  | `SFE_API_KEY`   | *(none)*                   |
 | `network`  | —               | `Network.TESTNET`          |
 | `timeout`  | —               | `30.0` seconds             |
@@ -60,7 +60,7 @@ Both `StellarFootprintClient` and `AsyncStellarFootprintClient` expose the same 
 | Method | Endpoint | Returns |
 |--------|----------|---------|
 | `simulate(xdr, network?)` | `POST /api/v1/simulate` | `SimulationResult` |
-| `estimate_fee(cpu_insns, mem_bytes, network?, operation_type?)` | `POST /api/v1/estimate-fee` | `FeeEstimate` |
+| `estimate_fee(cpu_insns?, mem_bytes?, network?, operation_type?, footprint?, xdr?, extend_to?)` | `POST /api/v1/estimate-fee` | `FeeEstimate` |
 | `cost_breakdown(cpu_insns, mem_bytes, network?)` | `GET /api/v1/simulate/cost-breakdown` | `FeeEstimate` |
 | `decode(xdr, xdr_type?)` | `GET /api/v1/decode` | `dict` |
 | `diff(xdr1, xdr2, network?)` | `POST /api/v1/footprint/diff` | `FootprintDiff` |
