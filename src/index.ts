@@ -329,7 +329,7 @@ const DEFAULT_BODY_LIMIT = "250kb";
 const batchJsonParser = express.json({ limit: BATCH_BODY_LIMIT });
 const defaultJsonParser = express.json({ limit: DEFAULT_BODY_LIMIT });
 
-const BATCH_ROUTE_PATTERN = /^\/api\/v1\/(simulate\/batch|batch)(\/|$)/i;
+const BATCH_ROUTE_PATTERN = /^\/api\/v1\/(simulate\/batch|decode\/batch|batch)(\/|$)/i;
 
 app.use((req, res, next) => {
   if (BATCH_ROUTE_PATTERN.test(req.path)) {
