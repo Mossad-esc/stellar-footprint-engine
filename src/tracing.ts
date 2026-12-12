@@ -9,13 +9,18 @@ import {
 import { getNodeAutoInstrumentations } from "@opentelemetry/auto-instrumentations-node";
 import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-http";
 import { NodeSDK } from "@opentelemetry/sdk-node";
+import { logger } from "./utils/logger";
 
 let sdk: NodeSDK | null = null;
 
 /**
- * Returns true when OpenTelemetry tracing is enabled via OTEL_EXPORTER_OTLP_ENDPOINT.
+ * Returns true when OpenTelemetry tracing is enabled via OTEL_EXPORTER_OTLP_ENDPOINT,
+ * unless OTEL_SDK_DISABLED is set to "true".
  */
 export function isTracingEnabled(): boolean {
+  if (process.env.OTEL_SDK_DISABLED === "true") {
+    return false;
+  }
   return Boolean(process.env.OTEL_EXPORTER_OTLP_ENDPOINT);
 }
 
@@ -37,10 +42,21 @@ export function initTracing(): NodeSDK | null {
   sdk = new NodeSDK({
     serviceName: process.env.OTEL_SERVICE_NAME || "stellar-footprint-service",
     traceExporter,
-    instrumentations: [getNodeAutoInstrumentations()],
+    instrumentations: [
+      getNodeAutoInstrumentations({
+        "@opentelemetry/instrumentation-fs": { enabled: false },
+      }),
+    ],
   });
 
-  sdk.start();
+  try {
+    sdk.start();
+  } catch (error) {
+    logger.warn(
+      { err: error },
+      "OpenTelemetry SDK failed to start; continuing without tracing",
+    );
+  }
   return sdk;
 }
 

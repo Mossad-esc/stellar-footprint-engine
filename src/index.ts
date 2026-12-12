@@ -6,7 +6,15 @@ dotenv.config();
 // Initialize OpenTelemetry before Express and other instrumented modules load
 // eslint-disable-next-line import-x/order
 import { initTracing, shutdownTracing } from "./tracing";
-initTracing();
+
+try {
+  initTracing();
+} catch (err) {
+  logger.warn(
+    { err },
+    "Tracing initialization failed; continuing startup without tracing",
+  );
+}
 
 const _startupBegin = process.hrtime.bigint();
 
