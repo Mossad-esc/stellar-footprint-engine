@@ -248,11 +248,16 @@ export function resetRpcPool(): void {
 // ---------------------------------------------------------------------------
 
 /**
- * Measure the serialised byte length of a value using a TextEncoder so that
- * multi-byte characters are counted correctly.
+ * Measure the serialised byte length of a value so that multi-byte characters
+ * are counted correctly. BigInt values are serialised as strings because JSON
+ * cannot represent them. Uses Buffer.byteLength to count UTF-8 bytes without
+ * allocating a copy of the serialised payload.
  */
 function byteLength(value: unknown): number {
-  return new TextEncoder().encode(JSON.stringify(value)).length;
+  const json = JSON.stringify(value, (_key, v: unknown) =>
+    typeof v === "bigint" ? v.toString() : v,
+  );
+  return Buffer.byteLength(json ?? "", "utf8");
 }
 
 /**

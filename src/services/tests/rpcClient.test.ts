@@ -1,6 +1,7 @@
 import * as StellarSdk from "@stellar/stellar-sdk";
 
 import * as stellarConfig from "../../config/stellar";
+import { ErrorCode, RPC_MAX_PAYLOAD_BYTES } from "../../constants";
 import metrics from "../../middleware/metrics";
 import {
   fetchTtlInfo,
@@ -538,5 +539,46 @@ describe("hedgedSimulate — adaptive request hedging", () => {
 
     const result = await resultPromise;
     expect(result).toEqual(fakeResponsePrimary);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// #65 — RPC response payload size limiter
+// ---------------------------------------------------------------------------
+
+describe("guardPayloadSize", () => {
+  it("accepts payloads containing BigInt values without throwing TypeError", () => {
+    const response = {
+      latestLedger: 1234,
+      cost: { cpuInsns: 123n, memBytes: 456n },
+      nested: [
+        { sequence: BigInt("9007199254740993"), value: 1n },
+        { sequence: BigInt("9007199254740994"), value: 2n },
+      ],
+    } as unknown as StellarSdk.rpc.Api.SimulateTransactionResponse;
+
+    let result: StellarSdk.rpc.Api.SimulateTransactionResponse | undefined;
+    expect(() => {
+      result = guardPayloadSize(response);
+    }).not.toThrow(TypeError);
+    expect(result).toBe(response);
+  });
+
+  it("throws RPC_PAYLOAD_TOO_LARGE when payload exceeds RPC_MAX_PAYLOAD_BYTES", () => {
+    const oversized = {
+      padding: "x".repeat(RPC_MAX_PAYLOAD_BYTES + 1),
+    } as unknown as StellarSdk.rpc.Api.SimulateTransactionResponse;
+
+    let caught: unknown;
+    try {
+      guardPayloadSize(oversized);
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBeInstanceOf(Error);
+    expect((caught as { code?: string }).code).toBe(
+      ErrorCode.RPC_PAYLOAD_TOO_LARGE,
+    );
   });
 });
