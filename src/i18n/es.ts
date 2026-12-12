@@ -18,6 +18,8 @@ export const es = {
   REQUEST_TIMED_OUT: "La solicitud ha expirado",
   CONTENT_TYPE_INVALID: "Content-Type debe ser application/json",
   OPENAPI_SPEC_NOT_FOUND: "Especificación OpenAPI no encontrada",
+  NOT_FOUND: "No encontrado",
+  SERVICE_UNAVAILABLE: "Servicio no disponible",
   INVALID_XDR: "XDR inválido",
   INVALID_XDR_TYPE: "Tipo de XDR inválido",
   MISSING_REQUIRED_FIELDS: "Faltan campos requeridos",

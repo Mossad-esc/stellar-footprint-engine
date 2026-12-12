@@ -19,6 +19,8 @@ export const fr = {
   REQUEST_TIMED_OUT: "La requête a expiré",
   CONTENT_TYPE_INVALID: "Content-Type doit être application/json",
   OPENAPI_SPEC_NOT_FOUND: "Spécification OpenAPI introuvable",
+  NOT_FOUND: "Introuvable",
+  SERVICE_UNAVAILABLE: "Service indisponible",
   INVALID_XDR: "XDR invalide",
   INVALID_XDR_TYPE: "Type de XDR invalide",
   MISSING_REQUIRED_FIELDS: "Champs requis manquants",

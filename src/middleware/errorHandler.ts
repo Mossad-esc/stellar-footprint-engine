@@ -64,6 +64,8 @@ const errorCodeTitles: Partial<Record<ErrorCode, string>> = {
   [ErrorCode.INVALID_NETWORK]: "Invalid Network",
   [ErrorCode.RPC_URL_NOT_CONFIGURED]: "RPC URL Not Configured",
   [ErrorCode.CIRCUIT_OPEN]: "Circuit Breaker Open",
+  [ErrorCode.NOT_FOUND]: "Not Found",
+  [ErrorCode.SERVICE_UNAVAILABLE]: "Service Unavailable",
   [ErrorCode.RATE_LIMIT_EXCEEDED]: "Rate Limit Exceeded",
   [ErrorCode.REQUEST_TIMEOUT]: "Request Timeout",
   [ErrorCode.INTERNAL_SERVER_ERROR]: "Internal Server Error",

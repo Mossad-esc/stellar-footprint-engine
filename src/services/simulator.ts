@@ -649,11 +649,14 @@ export async function simulateTransaction(
       // ignore — cache without ledger tag
     }
   }
-  const cacheTtlMs = parseInt(process.env.CACHE_TTL_MS || "60000", 10);
-  await withSpan("cache.set", () => cache.set(cacheKey, result, cacheTtlMs), {
-    "cache.key": cacheKey,
-    "cache.backend": cache.backend,
-  });
+  await withSpan(
+    "cache.set",
+    () => cache.set(cacheKey, result, SIMULATION_CACHE_TTL_MS),
+    {
+      "cache.key": cacheKey,
+      "cache.backend": cache.backend,
+    },
+  );
 
   return result;
 }

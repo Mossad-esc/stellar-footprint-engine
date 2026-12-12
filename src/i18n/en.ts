@@ -17,6 +17,8 @@ export const en = {
   REQUEST_TIMED_OUT: "Request timed out",
   CONTENT_TYPE_INVALID: "Content-Type must be application/json",
   OPENAPI_SPEC_NOT_FOUND: "OpenAPI spec not found",
+  NOT_FOUND: "Not found",
+  SERVICE_UNAVAILABLE: "Service unavailable",
   INVALID_XDR: "Invalid XDR",
   INVALID_XDR_TYPE: "Invalid XDR type",
   MISSING_REQUIRED_FIELDS: "Missing required fields",

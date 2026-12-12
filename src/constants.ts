@@ -44,9 +44,6 @@ export const CACHE_TTL = {
   SIMULATION_MS: 60000,
 } as const;
 
-export const CACHE_TTL_MS =
-  parseInt(process.env.CACHE_TTL_MS ?? "60000", 10) || 60000;
-
 /**
  * Schema version for cached payloads. Bump this whenever the shape of a
  * cached response changes so that incompatible legacy entries are isolated
@@ -79,9 +76,25 @@ export function buildCacheKeyPrefix(
   return `${CACHE_KEY_ROOT}:${version}:${namespace}:`;
 }
 
-/** Simulation result LRU cache — configurable via env vars */
-export const SIMULATION_CACHE_TTL_MS =
-  (parseInt(process.env.CACHE_TTL_SECONDS ?? "60", 10) || 60) * 1000;
+function parsePositiveIntEnv(name: string): number | undefined {
+  const parsed = Number.parseInt(process.env[name] ?? "", 10);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+/**
+ * Simulation result LRU cache — configurable via env vars.
+ * Prefers `CACHE_TTL_SECONDS` (seconds); falls back to `CACHE_TTL_MS`
+ * (milliseconds) when `CACHE_TTL_SECONDS` is unset or invalid.
+ */
+export const SIMULATION_CACHE_TTL_MS = (() => {
+  const seconds = parsePositiveIntEnv("CACHE_TTL_SECONDS");
+  if (seconds !== undefined) {
+    return seconds * 1000;
+  }
+  const ms = parsePositiveIntEnv("CACHE_TTL_MS");
+  return ms !== undefined ? ms : 60000;
+})();
+
 export const SIMULATION_CACHE_MAX_SIZE =
   parseInt(process.env.CACHE_MAX_SIZE ?? "500", 10) || 500;
 
@@ -119,8 +132,6 @@ export enum ErrorCode {
   UNSUPPORTED_ENVELOPE_TYPE = "UNSUPPORTED_ENVELOPE_TYPE",
   INVALID_NETWORK = "INVALID_NETWORK",
   RPC_URL_NOT_CONFIGURED = "RPC_URL_NOT_CONFIGURED",
-  LEDGER_ENTRY_RESTORATION_REQUIRED = "LEDGER_ENTRY_RESTORATION_REQUIRED",
-  TRANSACTION_DATA_MISSING = "TRANSACTION_DATA_MISSING",
   UNEXPECTED_ERROR = "UNEXPECTED_ERROR",
   INTERNAL_SERVER_ERROR = "INTERNAL_SERVER_ERROR",
   BAD_REQUEST = "BAD_REQUEST",
@@ -130,6 +141,8 @@ export enum ErrorCode {
   REQUEST_TIMEOUT = "REQUEST_TIMEOUT",
   CONTENT_TYPE_INVALID = "CONTENT_TYPE_INVALID",
   OPENAPI_SPEC_NOT_FOUND = "OPENAPI_SPEC_NOT_FOUND",
+  NOT_FOUND = "NOT_FOUND",
+  SERVICE_UNAVAILABLE = "SERVICE_UNAVAILABLE",
   INVALID_XDR = "INVALID_XDR",
   INVALID_XDR_TYPE = "INVALID_XDR_TYPE",
   MISSING_REQUIRED_FIELDS = "MISSING_REQUIRED_FIELDS",
@@ -238,11 +251,11 @@ export function getErrorCodeByMessage(
     case HTTP_STATUS.FORBIDDEN:
       return ErrorCode.FORBIDDEN;
     case HTTP_STATUS.NOT_FOUND:
-      return ErrorCode.OPENAPI_SPEC_NOT_FOUND;
+      return ErrorCode.NOT_FOUND;
     case HTTP_STATUS.GATEWAY_TIMEOUT:
       return ErrorCode.REQUEST_TIMEOUT;
     case HTTP_STATUS.SERVICE_UNAVAILABLE:
-      return ErrorCode.CIRCUIT_OPEN;
+      return ErrorCode.SERVICE_UNAVAILABLE;
     default:
       return ErrorCode.INTERNAL_SERVER_ERROR;
   }
