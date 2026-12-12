@@ -6,6 +6,8 @@ pytest-asyncio's auto mode is configured in pyproject.toml so coroutine tests
 run without additional decorators.
 """
 
+import json
+
 import pytest
 import respx
 import httpx
@@ -121,6 +123,68 @@ async def test_async_estimate_fee():
 
     assert isinstance(fee, FeeEstimate)
     assert fee.total_fee == "5000"
+
+
+@respx.mock
+async def test_async_estimate_fee_restore_payload():
+    route = respx.post(f"{BASE}/api/v1/estimate-fee").mock(
+        return_value=httpx.Response(200, json=FEE_RESPONSE)
+    )
+    footprint = {"readOnly": [], "readWrite": ["AAAABgAAAA..."]}
+
+    async with AsyncStellarFootprintClient(base_url=BASE) as client:
+        await client.estimate_fee(
+            operation_type="restore",
+            footprint=footprint,
+            network=Network.TESTNET,
+        )
+
+    payload = json.loads(route.calls[0].request.content)
+    assert payload == {
+        "network": "testnet",
+        "operationType": "restore",
+        "footprint": footprint,
+    }
+
+
+@respx.mock
+async def test_async_estimate_fee_extend_payload():
+    route = respx.post(f"{BASE}/api/v1/estimate-fee").mock(
+        return_value=httpx.Response(200, json=FEE_RESPONSE)
+    )
+
+    async with AsyncStellarFootprintClient(base_url=BASE) as client:
+        await client.estimate_fee(
+            operation_type="extend",
+            xdr="AAAA",
+            extend_to=200000,
+            network=Network.TESTNET,
+        )
+
+    payload = json.loads(route.calls[0].request.content)
+    assert payload == {
+        "network": "testnet",
+        "operationType": "extend",
+        "xdr": "AAAA",
+        "extendTo": 200000,
+    }
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    ["http://localhost:3000", "http://localhost:3000/api/v1"],
+)
+@respx.mock
+async def test_async_base_url_api_v1_suffix_normalized(base_url):
+    route = respx.post(f"{BASE}/api/v1/simulate").mock(
+        return_value=httpx.Response(200, json=SIMULATE_RESPONSE)
+    )
+
+    async with AsyncStellarFootprintClient(base_url=base_url) as client:
+        await client.simulate(xdr="AAABBB")
+
+    assert route.called
+    assert str(route.calls[0].request.url) == f"{BASE}/api/v1/simulate"
 
 
 @respx.mock

@@ -25,6 +25,7 @@ from typing import Any, Dict, Optional
 
 import httpx
 
+from ._utils import normalize_base_url
 from .exceptions import StellarFootprintError, ServiceError
 from .models import (
     FeeEstimate,
@@ -63,10 +64,9 @@ class StellarFootprintClient:
         network: Network = Network.TESTNET,
         timeout: float = 30.0,
     ) -> None:
-        self._base_url = (
-            base_url
-            or os.environ.get("SFE_BASE_URL", "http://localhost:3000")
-        ).rstrip("/")
+        self._base_url = normalize_base_url(
+            base_url or os.environ.get("SFE_BASE_URL", "http://localhost:3000")
+        )
         self._api_key = api_key or os.environ.get("SFE_API_KEY")
         self.network = network
         self._client = httpx.Client(
@@ -119,13 +119,20 @@ class StellarFootprintClient:
 
     def estimate_fee(
         self,
-        cpu_insns: str,
-        mem_bytes: str,
+        cpu_insns: Optional[str] = None,
+        mem_bytes: Optional[str] = None,
         network: Optional[Network] = None,
         operation_type: Optional[str] = None,
+        footprint: Optional[Dict[str, Any]] = None,
+        xdr: Optional[str] = None,
+        extend_to: Optional[int] = None,
     ) -> FeeEstimate:
         """
-        Request a fee estimate from the service given known resource costs.
+        Request a fee estimate from the service.
+
+        ``cpu_insns``/``mem_bytes`` are required for ``"invoke"`` estimates.
+        For ``"restore"``/``"extend"`` they are optional; supply ``xdr`` or
+        ``footprint`` instead (``"extend"`` also accepts ``extend_to``).
 
         Parameters
         ----------
@@ -133,14 +140,23 @@ class StellarFootprintClient:
         mem_bytes:      Memory byte count as a decimal string.
         network:        Network override.
         operation_type: ``"invoke"``, ``"restore"``, or ``"extend"``.
+        footprint:      Footprint with ``readOnly``/``readWrite`` ledger keys.
+        xdr:            Base64-encoded transaction XDR.
+        extend_to:      Target ledger for TTL extension (``"extend"``).
         """
-        payload: Dict[str, Any] = {
-            "cpuInsns": cpu_insns,
-            "memBytes": mem_bytes,
-            "network": (network or self.network).value,
-        }
+        payload: Dict[str, Any] = {"network": (network or self.network).value}
+        if cpu_insns is not None:
+            payload["cpuInsns"] = cpu_insns
+        if mem_bytes is not None:
+            payload["memBytes"] = mem_bytes
         if operation_type:
             payload["operationType"] = operation_type
+        if footprint is not None:
+            payload["footprint"] = footprint
+        if xdr is not None:
+            payload["xdr"] = xdr
+        if extend_to is not None:
+            payload["extendTo"] = extend_to
         data = self._post("/api/v1/estimate-fee", payload)
         return FeeEstimate.model_validate(data)
 
