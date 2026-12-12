@@ -19,7 +19,7 @@ ConfigMap containing non-sensitive environment variables that can be updated wit
 Configuration includes:
 - Application environment (NODE_ENV, PORT, LOG_LEVEL)
 - Cache settings (TTL, max size)
-- RPC client settings (retries, timeout)
+- RPC client settings (retries, simulation timeout)
 - Rate limiting configuration
 - Batch processing limits
 - Circuit breaker settings
@@ -62,19 +62,20 @@ kubectl apply -f k8s/ -n stellar-footprint
 - NODE_ENV: Application environment
 - PORT: Server port
 - LOG_LEVEL: Logging level
-- CACHE_TTL_MS: Cache time-to-live
+- CACHE_TTL_MS: Cache time-to-live (used by legacy cache path)
 - CACHE_MAX_SIZE: Maximum cache entries
 - RPC_MAX_RETRIES: RPC retry attempts
-- RPC_TIMEOUT_MS: RPC timeout
+- SIMULATE_TIMEOUT_MS: Simulation/RPC timeout
 - RATE_LIMIT_WINDOW_MS: Rate limit window
-- RATE_LIMIT_MAX_REQUESTS: Rate limit threshold
+- RATE_LIMIT_MAX: Rate limit threshold
 - BATCH_MAX_SIZE: Maximum batch size
-- CIRCUIT_BREAKER_THRESHOLD: Circuit breaker threshold
-- CIRCUIT_BREAKER_TIMEOUT_MS: Circuit breaker timeout
+- CB_FAILURE_THRESHOLD: Circuit breaker failure threshold
+- CB_RECOVERY_MS: Circuit breaker recovery timeout
 
 ### From Secret (secret.yaml)
 - TESTNET_RPC_URL: Stellar Testnet RPC endpoint
 - MAINNET_RPC_URL: Stellar Mainnet RPC endpoint
+- WEBHOOK_SECRET: Optional HMAC secret for webhook signing
 
 ## Updating Configuration
 
