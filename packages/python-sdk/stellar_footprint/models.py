@@ -234,6 +234,16 @@ class FeeEstimate(BaseModel):
     model_config = {"populate_by_name": True}
 
 
+class FootprintDiffModifiedEntry(BaseModel):
+    """A ledger key whose read-only/read-write access mode changed."""
+
+    xdr: str
+    from_: str = Field(..., alias="from")
+    to: str
+
+    model_config = {"populate_by_name": True}
+
+
 class FootprintDiff(BaseModel):
     """
     Result of comparing two transaction footprints via
@@ -244,6 +254,7 @@ class FootprintDiff(BaseModel):
     removed: Optional[Footprint] = None
     moved: Optional[Dict[str, List[FootprintEntry]]] = None
     unchanged: Optional[Footprint] = None
+    modified: List[FootprintDiffModifiedEntry] = Field(default_factory=list)
 
 
 class ServiceResponse(BaseModel):
@@ -279,5 +290,6 @@ __all__ = [
     "FeeBreakdownDetail",
     "FeeEstimate",
     "FootprintDiff",
+    "FootprintDiffModifiedEntry",
     "ServiceResponse",
 ]

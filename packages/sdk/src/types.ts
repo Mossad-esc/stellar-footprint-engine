@@ -247,10 +247,17 @@ export interface DiffFootprintsOptions {
   format?: "json" | "markdown";
 }
 
+export interface FootprintDiffModifiedEntry {
+  xdr: string;
+  from: "readOnly" | "readWrite";
+  to: "readOnly" | "readWrite";
+}
+
 export interface FootprintDiffResult {
   added: FootprintInput;
   removed: FootprintInput;
   unchanged: FootprintInput;
+  modified: FootprintDiffModifiedEntry[];
 }
 
 export interface DecodeResult {

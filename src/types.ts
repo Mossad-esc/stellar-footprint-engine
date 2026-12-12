@@ -187,10 +187,17 @@ export interface FootprintInput {
   readWrite: string[];
 }
 
+export interface FootprintDiffModifiedEntry {
+  xdr: string;
+  from: "readOnly" | "readWrite";
+  to: "readOnly" | "readWrite";
+}
+
 export interface FootprintDiffResult {
   added: FootprintInput;
   removed: FootprintInput;
   unchanged: FootprintInput;
+  modified: FootprintDiffModifiedEntry[];
 }
 
 export interface FeeEstimate {

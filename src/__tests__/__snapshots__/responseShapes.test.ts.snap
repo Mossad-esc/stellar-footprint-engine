@@ -682,6 +682,34 @@ exports[`endpoint response shape snapshots matches parsed openapi.yaml schema sn
         ],
         "type": "object",
       },
+      "FootprintDiffModifiedEntry": {
+        "properties": {
+          "from": {
+            "enum": [
+              "readOnly",
+              "readWrite",
+            ],
+            "type": "string",
+          },
+          "to": {
+            "enum": [
+              "readOnly",
+              "readWrite",
+            ],
+            "type": "string",
+          },
+          "xdr": {
+            "description": "Canonical base64 ledger key XDR",
+            "type": "string",
+          },
+        },
+        "required": [
+          "xdr",
+          "from",
+          "to",
+        ],
+        "type": "object",
+      },
       "FootprintDiffRequest": {
         "properties": {
           "after": {
@@ -704,6 +732,13 @@ exports[`endpoint response shape snapshots matches parsed openapi.yaml schema sn
               "added": {
                 "$ref": "#/components/schemas/Footprint",
               },
+              "modified": {
+                "description": "Keys that moved between read-only and read-write access. These keys also appear in \`added\`/\`removed\` for backward compatibility.",
+                "items": {
+                  "$ref": "#/components/schemas/FootprintDiffModifiedEntry",
+                },
+                "type": "array",
+              },
               "removed": {
                 "$ref": "#/components/schemas/Footprint",
               },
@@ -715,6 +750,7 @@ exports[`endpoint response shape snapshots matches parsed openapi.yaml schema sn
               "added",
               "removed",
               "unchanged",
+              "modified",
             ],
             "type": "object",
           },
@@ -1887,8 +1923,10 @@ also require \`extendTo\` (ledgers).
     },
     "/footprint/diff": {
       "post": {
-        "description": "Computes added and removed read-only and read-write ledger keys between two
-transaction footprints (\`before\` and \`after\`).
+        "description": "Computes added, removed, unchanged, and access-mode-modified read-only
+and read-write ledger keys between two transaction footprints
+(\`before\` and \`after\`). Keys are canonicalized (base64 padding and
+whitespace normalized) and deduplicated before comparison.
 Set \`format=markdown\` for a table of additions, removals, and RO/RW access changes.
 ",
         "operationId": "diffFootprint",

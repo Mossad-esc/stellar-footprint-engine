@@ -128,11 +128,12 @@ describe("footprint endpoints", () => {
     expect(response.text).toContain("RO → RW");
   });
 
-  it("preserves the exact default JSON response", async () => {
+  it("preserves added/removed/unchanged and exposes the RO to RW transition in modified", async () => {
     const key = contractDataKey(1).toXDR("base64");
+    const unpadded = key.replace(/=+$/, "");
     const body = {
-      before: { readOnly: [key], readWrite: [] },
-      after: { readOnly: [], readWrite: [key] },
+      before: { readOnly: [unpadded, unpadded], readWrite: [] },
+      after: { readOnly: [], readWrite: [key, key] },
     };
     const response = await request(app).post("/footprint/diff").send(body);
     expect(response.status).toBe(200);
@@ -143,6 +144,7 @@ describe("footprint endpoints", () => {
         added: { readOnly: [], readWrite: [key] },
         removed: { readOnly: [key], readWrite: [] },
         unchanged: { readOnly: [], readWrite: [] },
+        modified: [{ xdr: key, from: "readOnly", to: "readWrite" }],
       },
     });
   });

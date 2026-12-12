@@ -98,6 +98,94 @@ describe("footprintDiff", () => {
     expect(result.added.readOnly).toEqual([xdrB, xdrC]);
     expect(result.removed.readOnly).toEqual([xdrA]);
     expect(result.unchanged.readOnly).toEqual([]);
+    expect(result.modified).toEqual([]);
+  });
+
+  it("canonicalizes unpadded and whitespace-padded keys and deduplicates inputs", () => {
+    // "AQ==" is Buffer.from([1]).toString("base64"); "BAU=" is [4, 5].
+    const before: FootprintInput = {
+      readOnly: ["AQ", "AQ==", "  AQ==  ", "BAU=", "BAU"],
+      readWrite: [],
+    };
+    const after: FootprintInput = {
+      readOnly: ["AQ==", "BAU"],
+      readWrite: [],
+    };
+
+    const result = footprintDiff(before, after);
+
+    expect(result.added).toEqual({ readOnly: [], readWrite: [] });
+    expect(result.removed).toEqual({ readOnly: [], readWrite: [] });
+    expect(result.unchanged.readOnly).toEqual(["AQ==", "BAU="]);
+    expect(result.modified).toEqual([]);
+  });
+
+  it("treats a real XDR key and its unpadded form as the same key", () => {
+    const canonical = contractDataKey(3).toXDR("base64");
+    const unpadded = canonical.replace(/=+$/, "");
+
+    const result = footprintDiff(
+      { readOnly: [unpadded], readWrite: [] },
+      { readOnly: [` ${canonical}\n`, canonical], readWrite: [] },
+    );
+
+    expect(result.added.readOnly).toEqual([]);
+    expect(result.removed.readOnly).toEqual([]);
+    expect(result.unchanged.readOnly).toEqual([canonical]);
+    expect(result.modified).toEqual([]);
+  });
+
+  it("deduplicates duplicate added keys in the output", () => {
+    const result = footprintDiff(
+      { readOnly: [], readWrite: [] },
+      { readOnly: ["AQ", "AQ==", "AQ=="], readWrite: ["BAU", "BAU="] },
+    );
+
+    expect(result.added.readOnly).toEqual(["AQ=="]);
+    expect(result.added.readWrite).toEqual(["BAU="]);
+  });
+
+  it("reports a readOnly to readWrite upgrade in modified", () => {
+    const canonical = contractDataKey(4).toXDR("base64");
+    const unpadded = canonical.replace(/=+$/, "");
+
+    const result = footprintDiff(
+      { readOnly: [unpadded], readWrite: [] },
+      { readOnly: [], readWrite: [canonical, unpadded] },
+    );
+
+    expect(result.modified).toEqual([
+      { xdr: canonical, from: "readOnly", to: "readWrite" },
+    ]);
+    // added/removed stay backward-compatible: the key is still listed there.
+    expect(result.added.readWrite).toEqual([canonical]);
+    expect(result.removed.readOnly).toEqual([canonical]);
+    expect(result.unchanged.readOnly).toEqual([]);
+    expect(result.unchanged.readWrite).toEqual([]);
+  });
+
+  it("reports a readWrite to readOnly downgrade in modified", () => {
+    const result = footprintDiff(
+      { readOnly: [], readWrite: ["AQ=="] },
+      { readOnly: ["AQ"], readWrite: [] },
+    );
+
+    expect(result.modified).toEqual([
+      { xdr: "AQ==", from: "readWrite", to: "readOnly" },
+    ]);
+    expect(result.added.readOnly).toEqual(["AQ=="]);
+    expect(result.removed.readWrite).toEqual(["AQ=="]);
+  });
+
+  it("does not report a key that stays readOnly as modified when also added readWrite", () => {
+    const result = footprintDiff(
+      { readOnly: ["AQ=="], readWrite: [] },
+      { readOnly: ["AQ=="], readWrite: ["AQ=="] },
+    );
+
+    expect(result.modified).toEqual([]);
+    expect(result.unchanged.readOnly).toEqual(["AQ=="]);
+    expect(result.added.readWrite).toEqual(["AQ=="]);
   });
 });
 
@@ -163,6 +251,42 @@ describe("formatDiffAsMarkdown", () => {
     const markdown = formatDiffAsMarkdown(footprintDiff(footprint, footprint));
     expect(markdown).toContain("No footprint changes.");
     expect(markdown).not.toContain(TEST_ACCOUNT);
+  });
+
+  it("renders transitions from the modified field even without added/removed overlap", () => {
+    const diff = {
+      added: { readOnly: [], readWrite: [] },
+      removed: { readOnly: [], readWrite: [] },
+      unchanged: { readOnly: [], readWrite: [] },
+      modified: [
+        {
+          xdr: contract.replace(/=+$/, ""),
+          from: "readOnly" as const,
+          to: "readWrite" as const,
+        },
+      ],
+    };
+    const markdown = formatDiffAsMarkdown(diff);
+
+    expect(markdown).toContain(
+      `| modified | ContractData | ${StellarSdk.StrKey.encodeContract(Buffer.alloc(32, 1))} | RO → RW |`,
+    );
+    expect(markdown).not.toContain("| + |");
+    expect(markdown).not.toContain("| - |");
+  });
+
+  it("infers transitions for legacy diff objects without a modified field", () => {
+    const legacy = {
+      added: { readOnly: [], readWrite: [contract] },
+      removed: { readOnly: [contract], readWrite: [] },
+      unchanged: { readOnly: [], readWrite: [] },
+    } as Parameters<typeof formatDiffAsMarkdown>[0];
+    const markdown = formatDiffAsMarkdown(legacy);
+
+    expect(markdown).toContain("| modified | ContractData |");
+    expect(markdown).toContain("RO → RW");
+    expect(markdown).not.toContain("| + |");
+    expect(markdown).not.toContain("| - |");
   });
 
   it("renders unknown keys safely and deduplicates table rows", () => {

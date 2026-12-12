@@ -19,6 +19,7 @@ export type {
   FeeEstimate,
   FeeOperationType,
   FootprintBreakdown,
+  FootprintDiffModifiedEntry,
   FootprintDiffResult,
   FootprintEntry,
   FootprintInput,

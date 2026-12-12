@@ -488,6 +488,7 @@ describe("endpoint response shape snapshots", () => {
             ],
             "readWrite": [],
           },
+          "modified": [],
           "removed": {
             "readOnly": [],
             "readWrite": [

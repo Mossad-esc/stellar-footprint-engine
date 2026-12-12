@@ -524,8 +524,10 @@ paths:
       tags: [simulation]
       summary: Compare two Soroban transaction footprints
       description: |
-        Computes added and removed read-only and read-write ledger keys between two
-        transaction footprints (`before` and `after`).
+        Computes added, removed, unchanged, and access-mode-modified read-only
+        and read-write ledger keys between two transaction footprints
+        (`before` and `after`). Keys are canonicalized (base64 padding and
+        whitespace normalized) and deduplicated before comparison.
         Set `format=markdown` for a table of additions, removals, and RO/RW access changes.
       operationId: diffFootprint
       parameters:
@@ -1562,7 +1564,7 @@ components:
           enum: [true]
         data:
           type: object
-          required: [added, removed, unchanged]
+          required: [added, removed, unchanged, modified]
           properties:
             added:
               $ref: "#/components/schemas/Footprint"
@@ -1570,6 +1572,27 @@ components:
               $ref: "#/components/schemas/Footprint"
             unchanged:
               $ref: "#/components/schemas/Footprint"
+            modified:
+              type: array
+              description: >-
+                Keys that moved between read-only and read-write access. These
+                keys also appear in `added`/`removed` for backward compatibility.
+              items:
+                $ref: "#/components/schemas/FootprintDiffModifiedEntry"
+
+    FootprintDiffModifiedEntry:
+      type: object
+      required: [xdr, from, to]
+      properties:
+        xdr:
+          type: string
+          description: Canonical base64 ledger key XDR
+        from:
+          type: string
+          enum: [readOnly, readWrite]
+        to:
+          type: string
+          enum: [readOnly, readWrite]
 
     # ── Decode ───────────────────────────────────────────────────────────────
     DecodeResponse:
