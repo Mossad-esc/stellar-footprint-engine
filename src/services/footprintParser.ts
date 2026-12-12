@@ -467,15 +467,128 @@ const SEP41_FUNCTIONS = [
   "mint",
 ];
 
-/** Cache of contractId → detected ContractType */
-const contractTypeCache = new Map<string, ContractType>();
+/**
+ * Upper bound on cached contract type lookups. The cache is a plain LRU:
+ * reads and writes move the key to the end, and the oldest key is dropped
+ * when the cap is reached.
+ */
+export const CONTRACT_TYPE_CACHE_MAX = 256;
+
+/** How long a detected type stays valid before it is fetched again. */
+const CONTRACT_TYPE_CACHE_TTL_MS = 5 * 60 * 1000;
+
+interface ContractTypeCacheEntry {
+  type: ContractType;
+  expiresAt: number;
+}
+
+/** Cache of (networkPassphrase, contractId) → detected ContractType */
+const contractTypeCache = new Map<string, ContractTypeCacheEntry>();
+
+/** Current number of cached contract types (exposed for observability). */
+export function getContractTypeCacheSize(): number {
+  return contractTypeCache.size;
+}
+
+/** Drop every cached contract type (used by tests and admin tooling). */
+export function clearContractTypeCache(): void {
+  contractTypeCache.clear();
+}
+
+function readContractTypeCache(
+  key: string,
+  now: number,
+): ContractType | undefined {
+  const entry = contractTypeCache.get(key);
+  if (!entry) return undefined;
+  if (entry.expiresAt <= now) {
+    contractTypeCache.delete(key);
+    return undefined;
+  }
+  // Re-insert so the map order stays least-recently-used first.
+  contractTypeCache.delete(key);
+  contractTypeCache.set(key, entry);
+  return entry.type;
+}
+
+function writeContractTypeCache(
+  key: string,
+  type: ContractType,
+  now: number,
+): void {
+  contractTypeCache.delete(key);
+  contractTypeCache.set(key, {
+    type,
+    expiresAt: now + CONTRACT_TYPE_CACHE_TTL_MS,
+  });
+  while (contractTypeCache.size > CONTRACT_TYPE_CACHE_MAX) {
+    const oldest = contractTypeCache.keys().next().value;
+    if (oldest === undefined) break;
+    contractTypeCache.delete(oldest);
+  }
+}
+
+/** Decode a 32-byte contract ID given as hex or as a `C...` StrKey. */
+function contractIdBytes(contractId: string): Uint8Array | null {
+  const value = contractId.trim();
+  if (!value) return null;
+  if (value.startsWith("C")) {
+    try {
+      const decoded = StellarSdk.StrKey.decodeContract(value);
+      return decoded.length === 32 ? new Uint8Array(decoded) : null;
+    } catch {
+      return null;
+    }
+  }
+  if (!/^(?:[0-9a-fA-F]{2}){32}$/.test(value)) return null;
+  return Uint8Array.from(value.match(/.{2}/g)!.map((b) => parseInt(b, 16)));
+}
+
+/** Ledger key of a contract's instance entry (`scvLedgerKeyContractInstance`). */
+function contractInstanceKey(bytes: Uint8Array): StellarSdk.xdr.LedgerKey {
+  return StellarSdk.xdr.LedgerKey.contractData(
+    new StellarSdk.xdr.LedgerKeyContractData({
+      contract: StellarSdk.xdr.ScAddress.scAddressTypeContract(
+        new StellarSdk.xdr.ContractId(Buffer.from(bytes)),
+      ),
+      key: StellarSdk.xdr.ScVal.scvLedgerKeyContractInstance(),
+      durability: StellarSdk.xdr.ContractDataDurability.persistent,
+    }),
+  );
+}
+
+/**
+ * Read the WASM hash out of a contract instance entry. On Soroban the
+ * `ContractCode` entry is keyed by that hash, not by the contract address.
+ */
+function wasmHashFromInstanceEntry(
+  entry: StellarSdk.rpc.Api.LedgerEntryResult | undefined,
+): Uint8Array | null {
+  if (!entry || entry.val.type !== "contractData") return null;
+  const scVal = entry.val.value.val;
+  if (scVal.type !== "scvContractInstance") return null;
+  const executable = scVal.value.executable;
+  if (executable.type !== "contractExecutableWasm") return null;
+  const hash = toBytes(executable.wasmHash);
+  return hash?.length === 32 ? hash : null;
+}
+
+/** Read the WASM bytecode out of a `ContractCode` entry. */
+function wasmCodeFromCodeEntry(
+  entry: StellarSdk.rpc.Api.LedgerEntryResult | undefined,
+): Uint8Array | null {
+  if (!entry || entry.val.type !== "contractCode") return null;
+  const code = toBytes(entry.val.value.code);
+  return code?.length ? code : null;
+}
 
 /**
  * Detect whether a contract implements the SEP-41 token interface.
- * Result is cached per contract ID.
+ * The type is cached per (network, contract ID) in a bounded LRU with a TTL.
+ * RPC failures are never cached, so a transient outage retries next call.
  *
- * @param contractId - Hex contract ID
- * @param server - SorobanRpc server to fetch contract code
+ * @param contractId - Contract ID as hex or as a `C...` StrKey
+ * @param server - SorobanRpc server to fetch the instance and code entries
  * @returns "token" if SEP-41 signatures detected, otherwise "unknown"
  */
 export async function detectTokenContract(
@@ -485,42 +598,49 @@ export async function detectTokenContract(
 ): Promise<ContractType> {
   if (isSacContract(contractId, { code: "XLM" }, networkPassphrase))
     return "sac";
-  if (contractTypeCache.has(contractId)) {
-    return contractTypeCache.get(contractId)!;
-  }
+
+  const cacheKey = `${networkPassphrase}:${contractId}`;
+  const cached = readContractTypeCache(cacheKey, Date.now());
+  if (cached) return cached;
+
+  const bytes = contractIdBytes(contractId);
+  // An unparseable ID says nothing about the chain, so do not cache it.
+  if (!bytes) return "unknown";
 
   try {
-    const contractIdBytes = Uint8Array.from(
-      contractId.match(/.{2}/g)!.map((b) => parseInt(b, 16)),
+    const instanceResponse = await server.getLedgerEntries(
+      contractInstanceKey(bytes),
     );
-    const ledgerKey = StellarSdk.xdr.LedgerKey.contractCode(
-      new StellarSdk.xdr.LedgerKeyContractCode({
-        hash: contractIdBytes,
-      }),
-    );
-
-    const response = await server.getLedgerEntries(ledgerKey);
-    const entry = response.entries?.[0];
-
-    if (!entry) {
-      contractTypeCache.set(contractId, "unknown");
+    const wasmHash = wasmHashFromInstanceEntry(instanceResponse.entries?.[0]);
+    if (!wasmHash) {
+      writeContractTypeCache(cacheKey, "unknown", Date.now());
       return "unknown";
     }
 
-    if (entry.val.type !== "contractCode") return "unknown";
-    const wasmBytes = entry.val.contractCode.code;
-    const wasmText = new TextDecoder().decode(wasmBytes);
+    const codeResponse = await server.getLedgerEntries(
+      StellarSdk.xdr.LedgerKey.contractCode(
+        new StellarSdk.xdr.LedgerKeyContractCode({
+          hash: Buffer.from(wasmHash),
+        }),
+      ),
+    );
+    const wasmBytes = wasmCodeFromCodeEntry(codeResponse.entries?.[0]);
+    if (!wasmBytes) {
+      writeContractTypeCache(cacheKey, "unknown", Date.now());
+      return "unknown";
+    }
 
+    const wasmText = new TextDecoder().decode(wasmBytes);
     const matchCount = SEP41_FUNCTIONS.filter((fn) =>
       wasmText.includes(fn),
     ).length;
 
     // Require at least 6 of the SEP-41 function names to be present
     const result: ContractType = matchCount >= 6 ? "token" : "unknown";
-    contractTypeCache.set(contractId, result);
+    writeContractTypeCache(cacheKey, result, Date.now());
     return result;
   } catch {
-    contractTypeCache.set(contractId, "unknown");
+    // A transient RPC error must not poison the cache: retry on the next call.
     return "unknown";
   }
 }

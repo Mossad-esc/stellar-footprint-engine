@@ -416,50 +416,109 @@ describe("extractContracts", () => {
 
 // ── detectTokenContract ───────────────────────────────────────────────────────
 
-describe("detectTokenContract", () => {
-  const makeMockServer = (entries: unknown[]) =>
-    ({
-      getLedgerEntries: jest.fn().mockResolvedValue({ entries }),
-    }) as unknown as StellarSdk.rpc.Server;
+// These fixtures follow the real RPC shape: the instance entry is fetched
+// first, and its wasmHash keys the ContractCode entry. The old single
+// ContractCode fetch keyed by the contract address was the bug in #262.
+const { xdr } = StellarSdk;
 
-  it("returns 'unknown' when no ledger entry is found", async () => {
+const TOKEN_CONTRACT_BYTES = Buffer.alloc(32, 0x11);
+const TOKEN_WASM_HASH = Buffer.alloc(32, 0x22);
+
+function contractInstanceEntry() {
+  const address = xdr.ScAddress.scAddressTypeContract(
+    new xdr.ContractId(TOKEN_CONTRACT_BYTES),
+  );
+  return {
+    key: xdr.LedgerKey.contractData(
+      new xdr.LedgerKeyContractData({
+        contract: address,
+        key: xdr.ScVal.scvLedgerKeyContractInstance(),
+        durability: "persistent",
+      }),
+    ),
+    val: xdr.LedgerEntryData.contractData(
+      new xdr.ContractDataEntry({
+        ext: xdr.ExtensionPoint.v0(),
+        contract: address,
+        key: xdr.ScVal.scvLedgerKeyContractInstance(),
+        durability: "persistent",
+        val: xdr.ScVal.scvContractInstance(
+          new xdr.ScContractInstance({
+            executable:
+              xdr.ContractExecutable.contractExecutableWasm(TOKEN_WASM_HASH),
+            storage: null,
+          }),
+        ),
+      }),
+    ),
+  };
+}
+
+function contractCodeEntry(wasm: string) {
+  return {
+    key: xdr.LedgerKey.contractCode(
+      new xdr.LedgerKeyContractCode({ hash: TOKEN_WASM_HASH }),
+    ),
+    val: xdr.LedgerEntryData.contractCode(
+      new xdr.ContractCodeEntry({
+        ext: xdr.ExtensionPoint.v0(),
+        hash: TOKEN_WASM_HASH,
+        code: Buffer.from(wasm),
+      }),
+    ),
+  };
+}
+
+describe("detectTokenContract", () => {
+  const makeMockServer = (...responses: { entries: unknown[] }[]) => {
+    const getLedgerEntries = jest.fn();
+    for (const response of responses)
+      getLedgerEntries.mockResolvedValueOnce(response);
+    return {
+      getLedgerEntries,
+    } as unknown as StellarSdk.rpc.Server;
+  };
+
+  it("returns 'unknown' when the instance entry is missing", async () => {
     // Use a unique ID to avoid hitting the module-level cache
     const id = "aa".repeat(32);
-    const server = makeMockServer([]);
+    const server = makeMockServer({ entries: [] });
     const result = await detectTokenContract(id, server);
     expect(result).toBe("unknown");
   });
 
   it("returns 'token' when WASM contains >= 6 SEP-41 function names", async () => {
     const id = "bb".repeat(32);
-    const sep41Wasm = Buffer.from(
-      "transfer transfer_from burn burn_from balance allowance approve decimals name symbol",
+    const sep41Wasm =
+      "transfer transfer_from burn burn_from balance allowance approve decimals name symbol";
+    const server = makeMockServer(
+      { entries: [contractInstanceEntry()] },
+      { entries: [contractCodeEntry(sep41Wasm)] },
     );
-    const mockEntry = {
-      val: { type: "contractCode", contractCode: { code: sep41Wasm } },
-    };
-    const server = makeMockServer([mockEntry]);
     const result = await detectTokenContract(id, server);
     expect(result).toBe("token");
   });
 
   it("returns 'unknown' when WASM contains fewer than 6 SEP-41 function names", async () => {
     const id = "cc".repeat(32);
-    const sparseWasm = Buffer.from("transfer balance");
-    const mockEntry = {
-      val: { type: "contractCode", contractCode: { code: sparseWasm } },
-    };
-    const server = makeMockServer([mockEntry]);
+    const server = makeMockServer(
+      { entries: [contractInstanceEntry()] },
+      { entries: [contractCodeEntry("transfer balance")] },
+    );
     const result = await detectTokenContract(id, server);
     expect(result).toBe("unknown");
   });
 
   it("returns cached result on second call without hitting the server again", async () => {
     const id = "dd".repeat(32);
-    const server = makeMockServer([]);
+    const server = makeMockServer(
+      { entries: [contractInstanceEntry()] },
+      { entries: [contractCodeEntry("transfer")] },
+    );
     await detectTokenContract(id, server);
     await detectTokenContract(id, server);
-    expect(server.getLedgerEntries).toHaveBeenCalledTimes(1);
+    // Instance + code on the first call, nothing on the second.
+    expect(server.getLedgerEntries).toHaveBeenCalledTimes(2);
   });
 
   it("returns 'unknown' when getLedgerEntries throws", async () => {
