@@ -429,6 +429,31 @@ function extractHttpInfo(err: unknown): {
 }
 
 /**
+ * Simulate a transaction via the default (non-pooled) RPC server.
+ *
+ * Applies payload-size guarding to the response and records the call in
+ * the RPC stats (success or failure).
+ */
+async function simulateViaDefaultServer(
+  tx: StellarSdk.Transaction | StellarSdk.FeeBumpTransaction,
+  network: Network,
+  simOptions: Record<string, unknown>,
+): Promise<StellarSdk.rpc.Api.SimulateTransactionResponse> {
+  const server = getRpcServer(network);
+  const startedAt = Date.now();
+  try {
+    const response = await server.simulateTransaction(tx, simOptions as never);
+    const guarded = guardPayloadSize(response);
+    const latency = Date.now() - startedAt;
+    recordRpcCall(network, "", latency, false);
+    return guarded;
+  } catch (error) {
+    recordRpcCall(network, "", Date.now() - startedAt, true);
+    throw error;
+  }
+}
+
+/**
  * Simulate a transaction via RPC with automatic provider failover.
  *
  * On HTTP 429 or 5xx (502/503/504):
@@ -450,12 +475,8 @@ export async function simulateViaRpc(
   }
 
   // No pool configured — use the default server without failover logic.
-  const hasPool = getRpcUrls(network).length > 0;
-  if (!hasPool) {
-    const server = getRpcServer(network);
-    return guardPayloadSize(
-      await server.simulateTransaction(tx, simOptions as never),
-    );
+  if (getRpcUrls(network).length === 0) {
+    return simulateViaDefaultServer(tx, network, simOptions);
   }
 
   let lastError: unknown;
@@ -463,8 +484,7 @@ export async function simulateViaRpc(
   for (let attempt = 0; attempt <= RPC_MAX_RETRIES; attempt++) {
     const selectedUrl = selectRpcEndpoint(network);
     if (!selectedUrl) {
-      const server = getRpcServer(network);
-      return server.simulateTransaction(tx, simOptions as never);
+      return simulateViaDefaultServer(tx, network, simOptions);
     }
 
     const server = getRpcServer(selectedUrl as Network);
@@ -475,11 +495,15 @@ export async function simulateViaRpc(
         tx,
         simOptions as never,
       );
-      recordEndpointResult(network, selectedUrl, Date.now() - startedAt, false);
-      return response;
-    } catch (error) {
-      lastError = error;
+      const guarded = guardPayloadSize(response);
       const latency = Date.now() - startedAt;
+      recordEndpointResult(network, selectedUrl, latency, false);
+      recordRpcCall(network, selectedUrl, latency, false);
+      return guarded;
+    } catch (error) {
+      const latency = Date.now() - startedAt;
+      recordRpcCall(network, selectedUrl, latency, true);
+      lastError = error;
       const { status, retryAfter } = extractHttpInfo(error);
 
       const isRateOrServerError =
