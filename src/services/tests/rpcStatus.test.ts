@@ -48,6 +48,47 @@ describe("sanitizeRpcUrl (#40)", () => {
       "https://rpc.example.com/?network=testnet&version=2",
     );
   });
+
+  it("never returns unredacted credentials for malformed URLs (#254)", () => {
+    const malformed = [
+      "not a url https://u1:p1@a.com?apiKey=secret1",
+      "://u1:p1@a.com?apiKey=secret1",
+      "https://u1:p1@a.com?apiKey=secret1,https://u2:p2@b.com?token=secret2",
+    ];
+
+    for (const url of malformed) {
+      const result = sanitizeRpcUrl(url);
+      expect(result).not.toContain("p1");
+      expect(result).not.toContain("p2");
+      expect(result).not.toContain("secret1");
+      expect(result).not.toContain("secret2");
+    }
+  });
+});
+
+describe("getRpcStats multi-URL credential masking (#254)", () => {
+  const originalTestnetUrl = process.env.TESTNET_RPC_URL;
+
+  afterEach(() => {
+    if (originalTestnetUrl !== undefined)
+      process.env.TESTNET_RPC_URL = originalTestnetUrl;
+    else delete process.env.TESTNET_RPC_URL;
+  });
+
+  it("masks credentials in every comma-separated RPC URL", () => {
+    process.env.TESTNET_RPC_URL =
+      "https://u1:p1@a.com?apiKey=secret1,https://u2:p2@b.com?token=secret2";
+
+    const stats = getRpcStats();
+    const testnetStats = stats.find((s) => s.network === "testnet");
+    expect(testnetStats).toBeDefined();
+
+    const serialized = JSON.stringify(testnetStats);
+    expect(serialized).not.toContain("p1");
+    expect(serialized).not.toContain("p2");
+    expect(serialized).not.toContain("secret1");
+    expect(serialized).not.toContain("secret2");
+  });
 });
 
 describe("getRpcStats (#40)", () => {

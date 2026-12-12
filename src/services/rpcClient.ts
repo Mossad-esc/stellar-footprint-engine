@@ -322,8 +322,14 @@ export function sanitizeRpcUrl(url: string): string {
 
     return parsed.toString();
   } catch {
-    // If URL parsing fails, return as-is (best-effort)
-    return url;
+    // If URL parsing fails, redact credentials best-effort instead of exposing
+    // the raw string. This handles malformed URLs and comma-separated lists.
+    return url
+      .replace(/:\/\/[^@/]+@/g, "://***:***@")
+      .replace(
+        /([?&][^=&#\s,]*?(?:key|secret|token|auth|password)[^=&#\s,]*=)[^&#\s,]*/gi,
+        "$1***",
+      );
   }
 }
 
@@ -384,9 +390,13 @@ export function getRpcStats(): RpcEndpointStats[] {
       const totalLatencyMs = entry?.totalLatencyMs ?? 0;
       const circuitStatus = entry?.circuitStatus ?? "CLOSED";
 
+      const sanitizedUrls = parseRpcUrls(envUrl)
+        .map((url) => sanitizeRpcUrl(url))
+        .join(", ");
+
       return {
         network,
-        url: sanitizeRpcUrl(envUrl as string),
+        url: sanitizedUrls,
         requests,
         errors,
         avgLatencyMs: requests > 0 ? totalLatencyMs / requests : 0,
