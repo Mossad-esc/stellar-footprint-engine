@@ -1,6 +1,7 @@
 import path from "path";
 
 import { Network, getNetworkConfig } from "@config/stellar";
+import { getClientIp } from "@middleware/ipFilter";
 import metrics from "@middleware/metrics";
 import {
   ALLOW_CACHE_FALLBACK,
@@ -29,6 +30,7 @@ import {
   simulateDryRun as analyzeDryRun,
   simulateDependentBatch,
   type DependentTx,
+  type SimulateResult,
 } from "@services/simulator";
 import { validateXdr } from "@services/validator";
 import {
@@ -309,6 +311,7 @@ export async function simulate(
         const duration = (Date.now() - start) / 1000;
         metrics.recordSimulation(net, result.success);
         metrics.recordSimulationDuration(net, duration);
+        recordHistory(getHistoryIp(req), toHistoryEntry(net, result));
         return deliverWebhook(jobId, result);
       })
       .catch(() => {
@@ -348,6 +351,7 @@ export async function simulate(
     const duration = (Date.now() - start) / 1000;
     metrics.recordSimulation(net, result.success);
     metrics.recordSimulationDuration(net, duration);
+    recordHistory(getHistoryIp(req), toHistoryEntry(net, result));
 
     const resultWithCode = result.success
       ? result
@@ -1168,23 +1172,80 @@ export interface HistoryEntry {
   readWriteCount: number;
 }
 
-const HISTORY_MAX = 100;
+export const HISTORY_MAX = 100;
+// Bound on distinct IPs kept in historyStore (LRU eviction beyond this).
+export const HISTORY_MAX_IPS = 10_000;
 const HISTORY_TTL_MS = 24 * 60 * 60 * 1000; // 24 h
+const HISTORY_SWEEP_INTERVAL_MS = 60_000;
 
-// ip -> array of entries (newest last)
-const historyStore = new Map<
+// ip -> array of entries (newest last), in LRU order (oldest first).
+// Exported so tests and operators can inspect the bounded size.
+export const historyStore = new Map<
   string,
   { entry: HistoryEntry; expiresAt: number }[]
 >();
 
+let lastHistorySweepAt = 0;
+
+/** Drop expired entries, deleting buckets that become empty. */
+export function pruneExpiredHistory(now: number = Date.now()): void {
+  lastHistorySweepAt = now;
+  for (const [ip, list] of historyStore) {
+    const live = list.filter((e) => e.expiresAt > now);
+    if (live.length === 0) {
+      historyStore.delete(ip);
+    } else if (live.length !== list.length) {
+      historyStore.set(ip, live);
+    }
+  }
+}
+
+export function clearHistoryStore(): void {
+  historyStore.clear();
+  lastHistorySweepAt = 0;
+}
+
+function getHistoryIp(req: Request): string {
+  return getClientIp(req) || "unknown";
+}
+
+function toHistoryEntry(network: string, result: SimulateResult): HistoryEntry {
+  return {
+    timestamp: result.simulatedAt ?? new Date().toISOString(),
+    network,
+    success: result.success,
+    readOnlyCount:
+      result.footprint?.readOnly.length ??
+      result.rawFootprint?.readOnly.length ??
+      0,
+    readWriteCount:
+      result.footprint?.readWrite.length ??
+      result.rawFootprint?.readWrite.length ??
+      0,
+  };
+}
+
 export function recordHistory(ip: string, entry: HistoryEntry): void {
-  let list = historyStore.get(ip) ?? [];
-  // Evict expired
+  const key = ip || "unknown";
   const now = Date.now();
-  list = list.filter((e) => e.expiresAt > now);
+  const list = (historyStore.get(key) ?? []).filter((e) => e.expiresAt > now);
   list.push({ entry, expiresAt: now + HISTORY_TTL_MS });
-  if (list.length > HISTORY_MAX) list.shift();
-  historyStore.set(ip, list);
+  while (list.length > HISTORY_MAX) list.shift();
+  // LRU touch: re-inserting an existing key moves it to the newest end.
+  if (historyStore.has(key)) historyStore.delete(key);
+  historyStore.set(key, list);
+
+  if (historyStore.size > HISTORY_MAX_IPS) {
+    // Reclaim expired buckets first, then evict least-recently-used IPs.
+    pruneExpiredHistory(now);
+    while (historyStore.size > HISTORY_MAX_IPS) {
+      const oldest = historyStore.keys().next().value;
+      if (oldest === undefined) break;
+      historyStore.delete(oldest);
+    }
+  } else if (now - lastHistorySweepAt >= HISTORY_SWEEP_INTERVAL_MS) {
+    pruneExpiredHistory(now);
+  }
 }
 
 export function getSimulateHistory(
@@ -1193,10 +1254,7 @@ export function getSimulateHistory(
   next: NextFunction,
 ): void {
   try {
-    const ip =
-      (req.headers["x-forwarded-for"] as string)?.split(",")[0]?.trim() ||
-      req.socket.remoteAddress ||
-      "unknown";
+    const ip = getHistoryIp(req);
 
     const validation = validateQuery(SimulateHistoryQuerySchema, req.query);
     if (!validation.success) {
@@ -1213,8 +1271,16 @@ export function getSimulateHistory(
     const { limit, offset, status } = validation.data;
 
     const now = Date.now();
-    const raw = (historyStore.get(ip) ?? []).filter((e) => e.expiresAt > now);
-    let entries = raw.map((e) => e.entry).reverse();
+    const stored = historyStore.get(ip) ?? [];
+    const live = stored.filter((e) => e.expiresAt > now);
+    if (historyStore.has(ip)) {
+      if (live.length === 0) {
+        historyStore.delete(ip);
+      } else if (live.length !== stored.length) {
+        historyStore.set(ip, live);
+      }
+    }
+    let entries = live.map((e) => e.entry).reverse();
     if (status === "success") entries = entries.filter((e) => e.success);
     if (status === "failed") entries = entries.filter((e) => !e.success);
 

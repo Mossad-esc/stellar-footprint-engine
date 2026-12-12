@@ -97,18 +97,25 @@ const blocklist = [
   ...parseCidrs(process.env.IP_BLOCKLIST),
 ];
 
-const trustedProxyCount = (() => {
+function getTrustedProxyCount(): number {
   const raw = process.env.TRUSTED_PROXY_COUNT;
   if (!raw) return 0;
   const n = parseInt(raw, 10);
   return Number.isFinite(n) && n > 0 ? n : 0;
-})();
+}
 
 function matchesAny(ip: string, cidrs: string[]): boolean {
   return cidrs.some((cidr) => matchesCidr(ip, cidr));
 }
 
-function getClientIp(req: Request): string {
+/**
+ * Resolve the client IP for a request. `X-Forwarded-For` is only honoured
+ * up to TRUSTED_PROXY_COUNT trusted hops; with no trusted proxies configured
+ * (the default) the socket / `req.ip` address is used, so a client-supplied
+ * `X-Forwarded-For` header cannot spoof the identity.
+ */
+export function getClientIp(req: Request): string {
+  const trustedProxyCount = getTrustedProxyCount();
   if (trustedProxyCount > 0) {
     const header = req.headers?.["x-forwarded-for"];
     const raw = Array.isArray(header) ? header.join(",") : header;
@@ -124,7 +131,7 @@ function getClientIp(req: Request): string {
       }
     }
   }
-  return normalizeIp(req.ip || req.socket.remoteAddress || "");
+  return normalizeIp(req.ip || req.socket?.remoteAddress || "");
 }
 
 export function ipFilterMiddleware(
