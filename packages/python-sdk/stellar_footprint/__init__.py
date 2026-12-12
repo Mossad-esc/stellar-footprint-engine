@@ -34,6 +34,9 @@ from .models import (
     ContractEvent,
     ContractInvocation,
     ContractType,
+    CostBreakdownDetail,
+    DecodeResult,
+    DetailedFeeBreakdown,
     FeeBreakdownDetail,
     FeeEstimate,
     Footprint,
@@ -49,6 +52,7 @@ from .models import (
     StorageStats,
     TtlExtensionRecommendation,
     TtlInfo,
+    XdrType,
 )
 
 __version__ = "1.0.0"
@@ -62,6 +66,7 @@ __all__ = [
     "ServiceError",
     # Models
     "Network",
+    "XdrType",
     "StorageCategory",
     "ContractType",
     "AssetInfo",
@@ -80,5 +85,8 @@ __all__ = [
     "SimulationResult",
     "FeeBreakdownDetail",
     "FeeEstimate",
+    "CostBreakdownDetail",
+    "DetailedFeeBreakdown",
+    "DecodeResult",
     "FootprintDiff",
 ]

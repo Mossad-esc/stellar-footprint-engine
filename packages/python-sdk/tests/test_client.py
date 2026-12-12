@@ -10,7 +10,14 @@ import httpx
 
 from stellar_footprint import StellarFootprintClient, Network
 from stellar_footprint.exceptions import ServiceError, StellarFootprintError
-from stellar_footprint.models import SimulationResult, FeeEstimate, FootprintDiff
+from stellar_footprint.models import (
+    DecodeResult,
+    DetailedFeeBreakdown,
+    FeeEstimate,
+    FootprintDiff,
+    SimulationResult,
+    XdrType,
+)
 
 
 BASE = "http://localhost:3000"
@@ -82,7 +89,22 @@ DIFF_RESPONSE = {
 
 DECODE_RESPONSE = {
     "success": True,
-    "data": {"type": "TransactionEnvelope", "tx": {"fee": 100}},
+    "type": "transaction",
+    "decoded": {"_fee": 100, "_operations": []},
+}
+
+COST_BREAKDOWN_RESPONSE = {
+    "baseFee": "100",
+    "resourceFee": "50000",
+    "inclusionFee": "100",
+    "totalStroops": "50100",
+    "totalXlm": "0.0050100",
+    "breakdown": {
+        "cpuFee": "25000",
+        "memoryFee": "15000",
+        "readFee": "5000",
+        "overheadFee": "5000",
+    },
 }
 
 
@@ -178,16 +200,54 @@ def test_diff_returns_footprint_diff():
 
 
 @respx.mock
-def test_decode_returns_dict():
-    respx.get(f"{BASE}/api/v1/decode").mock(
+def test_decode_returns_decode_result():
+    route = respx.get(f"{BASE}/api/v1/decode").mock(
         return_value=httpx.Response(200, json=DECODE_RESPONSE)
     )
 
     with StellarFootprintClient(base_url=BASE) as client:
         decoded = client.decode(xdr="AAABBB")
 
-    assert isinstance(decoded, dict)
-    assert decoded["type"] == "TransactionEnvelope"
+    assert isinstance(decoded, DecodeResult)
+    assert decoded.success is True
+    assert decoded.type is XdrType.TRANSACTION
+    assert decoded.decoded == {"_fee": 100, "_operations": []}
+    assert route.calls[0].request.url.params["type"] == "transaction"
+
+
+@respx.mock
+def test_decode_forwards_explicit_xdr_type():
+    route = respx.get(f"{BASE}/api/v1/decode").mock(
+        return_value=httpx.Response(
+            200, json={"success": True, "type": "ledger_key", "decoded": {}}
+        )
+    )
+
+    with StellarFootprintClient(base_url=BASE) as client:
+        decoded = client.decode(xdr="AAABBB", xdr_type=XdrType.LEDGER_KEY)
+
+    assert decoded.type is XdrType.LEDGER_KEY
+    assert route.calls[0].request.url.params["type"] == "ledger_key"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# cost_breakdown
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+@respx.mock
+def test_cost_breakdown_returns_detailed_fee_breakdown():
+    respx.get(f"{BASE}/api/v1/simulate/cost-breakdown").mock(
+        return_value=httpx.Response(200, json=COST_BREAKDOWN_RESPONSE)
+    )
+
+    with StellarFootprintClient(base_url=BASE) as client:
+        breakdown = client.cost_breakdown(cpu_insns="100000", mem_bytes="5000")
+
+    assert isinstance(breakdown, DetailedFeeBreakdown)
+    assert breakdown.total_stroops == "50100"
+    assert breakdown.total_xlm == "0.0050100"
+    assert breakdown.breakdown.cpu_fee == "25000"
 
 
 # ─────────────────────────────────────────────────────────────────────────────

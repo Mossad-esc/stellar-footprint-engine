@@ -27,6 +27,15 @@ class Network(str, Enum):
     FUTURENET = "futurenet"
 
 
+class XdrType(str, Enum):
+    """XDR types accepted by ``GET /api/v1/decode``."""
+
+    TRANSACTION = "transaction"
+    OPERATION = "operation"
+    LEDGER_KEY = "ledger_key"
+    AUTH_ENTRY = "auth_entry"
+
+
 class StorageCategory(str, Enum):
     CONTRACT_CODE = "contractCode"
     CONTRACT_INSTANCE = "contractInstance"
@@ -234,6 +243,46 @@ class FeeEstimate(BaseModel):
     model_config = {"populate_by_name": True}
 
 
+class CostBreakdownDetail(BaseModel):
+    """Per-resource component fees inside :class:`DetailedFeeBreakdown`."""
+
+    cpu_fee: str = Field(..., alias="cpuFee")
+    memory_fee: str = Field(..., alias="memoryFee")
+    read_fee: str = Field(..., alias="readFee")
+    overhead_fee: str = Field(..., alias="overheadFee")
+
+    model_config = {"populate_by_name": True}
+
+
+class DetailedFeeBreakdown(BaseModel):
+    """
+    Detailed fee breakdown returned by
+    ``GET /api/v1/simulate/cost-breakdown``.
+    """
+
+    base_fee: str = Field(..., alias="baseFee")
+    resource_fee: str = Field(..., alias="resourceFee")
+    inclusion_fee: str = Field(..., alias="inclusionFee")
+    total_stroops: str = Field(..., alias="totalStroops")
+    total_xlm: str = Field(..., alias="totalXlm")
+    breakdown: CostBreakdownDetail
+
+    model_config = {"populate_by_name": True}
+
+
+class DecodeResult(BaseModel):
+    """
+    Result returned by ``GET /api/v1/decode``.
+
+    ``decoded`` holds the decoded XDR value (shape depends on ``type``).
+    """
+
+    success: bool
+    type: XdrType
+    decoded: Optional[Any] = None
+    error: Optional[str] = None
+
+
 class FootprintDiff(BaseModel):
     """
     Result of comparing two transaction footprints via
@@ -260,6 +309,7 @@ class ServiceResponse(BaseModel):
 # Re-export for convenience
 __all__ = [
     "Network",
+    "XdrType",
     "StorageCategory",
     "ContractType",
     "AssetInfo",
@@ -278,6 +328,9 @@ __all__ = [
     "SimulationResult",
     "FeeBreakdownDetail",
     "FeeEstimate",
+    "CostBreakdownDetail",
+    "DetailedFeeBreakdown",
+    "DecodeResult",
     "FootprintDiff",
     "ServiceResponse",
 ]

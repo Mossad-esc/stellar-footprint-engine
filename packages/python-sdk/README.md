@@ -61,8 +61,8 @@ Both `StellarFootprintClient` and `AsyncStellarFootprintClient` expose the same 
 |--------|----------|---------|
 | `simulate(xdr, network?)` | `POST /api/v1/simulate` | `SimulationResult` |
 | `estimate_fee(cpu_insns, mem_bytes, network?, operation_type?)` | `POST /api/v1/estimate-fee` | `FeeEstimate` |
-| `cost_breakdown(cpu_insns, mem_bytes, network?)` | `GET /api/v1/simulate/cost-breakdown` | `FeeEstimate` |
-| `decode(xdr, xdr_type?)` | `GET /api/v1/decode` | `dict` |
+| `cost_breakdown(cpu_insns, mem_bytes, network?)` | `GET /api/v1/simulate/cost-breakdown` | `DetailedFeeBreakdown` |
+| `decode(xdr, xdr_type?)` | `GET /api/v1/decode` | `DecodeResult` |
 | `diff(xdr1, xdr2, network?)` | `POST /api/v1/footprint/diff` | `FootprintDiff` |
 | `health()` | `GET /api/v1/health` | `dict` |
 
