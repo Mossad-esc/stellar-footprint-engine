@@ -215,7 +215,7 @@ describe("Health Endpoints", () => {
       });
     });
 
-    it("should return 200 with degraded cache status when Redis is unhealthy but fallback is enabled", async () => {
+    it("should return 200 with degraded status when Redis is unhealthy but fallback is enabled", async () => {
       // Mock cache as unhealthy (Redis down) but fallback enabled
       const mockCache = {
         backend: "memory" as const,
@@ -237,7 +237,7 @@ describe("Health Endpoints", () => {
 
       expect(response.status).toBe(200);
       expect(response.body).toMatchObject({
-        status: "ready",
+        status: "degraded",
         checks: {
           cache: {
             status: "degraded",
@@ -248,6 +248,45 @@ describe("Health Endpoints", () => {
           },
         },
       });
+    });
+
+    it("should use a unique cache probe key per readiness request", async () => {
+      let storedValue: string | null = null;
+      const setKeys: string[] = [];
+      const mockCache = {
+        backend: "redis" as const,
+        get: jest.fn().mockImplementation(() => Promise.resolve(storedValue)),
+        set: jest.fn().mockImplementation((key: string, value: string) => {
+          setKeys.push(key);
+          storedValue = value;
+          return Promise.resolve();
+        }),
+        delete: jest.fn().mockResolvedValue(undefined),
+        flush: jest.fn().mockResolvedValue(undefined),
+      };
+      jest.spyOn(cacheModule, "getCache").mockReturnValue(mockCache);
+
+      (rpcCircuitBreaker.getState as jest.Mock).mockReturnValue({
+        state: "closed",
+        failures: 0,
+      });
+
+      const responses = await Promise.all(
+        Array.from({ length: 20 }, () =>
+          request(app).get("/api/health/ready"),
+        ),
+      );
+
+      for (const response of responses) {
+        expect(response.status).toBe(200);
+      }
+
+      // Every probe must use its own key, otherwise concurrent probes
+      // overwrite/delete each other's value and read back a mismatch.
+      expect(new Set(setKeys).size).toBe(20);
+      for (const key of setKeys) {
+        expect(key).toMatch(/^__health_check__:/);
+      }
     });
 
     it("should return 503 when Redis is unhealthy and fallback is disabled", async () => {

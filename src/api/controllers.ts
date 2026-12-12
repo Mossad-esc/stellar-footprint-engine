@@ -1,4 +1,5 @@
 import path from "path";
+import crypto from "crypto";
 
 import { Network, getNetworkConfig } from "@config/stellar";
 import metrics from "@middleware/metrics";
@@ -120,7 +121,7 @@ export async function readiness(
         ? isCacheFallbackEnabled()
         : status.fallbackEnabled;
 
-      const testKey = "__health_check__";
+      const testKey = `__health_check__:${crypto.randomUUID()}`;
       const testValue = Date.now().toString();
       await cache.set(testKey, testValue, 5000);
       const retrieved = await cache.get<string>(testKey);
@@ -170,7 +171,7 @@ export async function readiness(
 
     if (allHealthy) {
       res.status(HTTP_STATUS.OK).json({
-        status: "ready",
+        status: anyDegraded ? "degraded" : "ready",
         checks,
         timestamp: new Date().toISOString(),
       });
