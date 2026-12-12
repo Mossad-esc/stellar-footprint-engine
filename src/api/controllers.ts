@@ -1,3 +1,4 @@
+import { randomUUID } from "crypto";
 import path from "path";
 
 import { Network, getNetworkConfig } from "@config/stellar";
@@ -120,7 +121,8 @@ export async function readiness(
         ? isCacheFallbackEnabled()
         : status.fallbackEnabled;
 
-      const testKey = "__health_check__";
+      // Unique key per probe so concurrent probes cannot clobber each other
+      const testKey = `__health_check__:${randomUUID()}`;
       const testValue = Date.now().toString();
       await cache.set(testKey, testValue, 5000);
       const retrieved = await cache.get<string>(testKey);
@@ -170,7 +172,7 @@ export async function readiness(
 
     if (allHealthy) {
       res.status(HTTP_STATUS.OK).json({
-        status: "ready",
+        status: anyDegraded ? "degraded" : "ready",
         checks,
         timestamp: new Date().toISOString(),
       });

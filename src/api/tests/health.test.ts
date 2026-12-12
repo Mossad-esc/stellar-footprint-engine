@@ -237,7 +237,7 @@ describe("Health Endpoints", () => {
 
       expect(response.status).toBe(200);
       expect(response.body).toMatchObject({
-        status: "ready",
+        status: "degraded",
         checks: {
           cache: {
             status: "degraded",
@@ -321,6 +321,42 @@ describe("Health Endpoints", () => {
           },
         },
       });
+    });
+
+    it("should pass 20 concurrent readiness probes without key collisions", async () => {
+      const store = new Map<string, string>();
+      const mockCache = {
+        backend: "memory" as const,
+        get: jest.fn().mockImplementation(async (key: string) => {
+          await new Promise((resolve) => setImmediate(resolve));
+          return store.get(key) ?? null;
+        }),
+        set: jest
+          .fn()
+          .mockImplementation(async (key: string, value: string) => {
+            store.set(key, value);
+          }),
+        delete: jest.fn().mockImplementation(async (key: string) => {
+          store.delete(key);
+        }),
+        flush: jest.fn().mockResolvedValue(undefined),
+      };
+      jest.spyOn(cacheModule, "getCache").mockReturnValue(mockCache);
+      (rpcCircuitBreaker.getState as jest.Mock).mockReturnValue({
+        state: "closed",
+        failures: 0,
+      });
+
+      const responses = await Promise.all(
+        Array.from({ length: 20 }, () => request(app).get("/api/health/ready")),
+      );
+
+      for (const response of responses) {
+        expect(response.status).toBe(200);
+        expect(response.body.status).toBe("ready");
+      }
+      const keys = mockCache.set.mock.calls.map((c) => c[0]);
+      expect(new Set(keys).size).toBe(20);
     });
   });
 });
