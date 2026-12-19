@@ -6,13 +6,21 @@ pytest-asyncio's auto mode is configured in pyproject.toml so coroutine tests
 run without additional decorators.
 """
 
+import json
+
+import httpx
 import pytest
 import respx
-import httpx
 
-from stellar_footprint import AsyncStellarFootprintClient, Network
+from stellar_footprint import (
+    AsyncStellarFootprintClient,
+    DecodeResult,
+    DetailedFeeBreakdown,
+    Network,
+    XdrType,
+)
 from stellar_footprint.exceptions import ServiceError, StellarFootprintError
-from stellar_footprint.models import SimulationResult, FeeEstimate, FootprintDiff
+from stellar_footprint.models import FeeEstimate, FootprintDiff, SimulationResult
 
 
 BASE = "http://localhost:3000"
@@ -57,6 +65,20 @@ FEE_RESPONSE = {
     },
 }
 
+DETAILED_FEE_BREAKDOWN_RESPONSE = {
+    "baseFee": "100",
+    "resourceFee": "4900",
+    "inclusionFee": "100",
+    "totalStroops": "5000",
+    "totalXlm": "0.0005000",
+    "breakdown": {
+        "cpuFee": "2500",
+        "memoryFee": "1200",
+        "readFee": "700",
+        "overheadFee": "500",
+    },
+}
+
 DIFF_RESPONSE = {
     "success": True,
     "data": {
@@ -69,6 +91,34 @@ DIFF_RESPONSE = {
         "unchanged": {"readOnly": [], "readWrite": []},
     },
 }
+
+DECODE_RESPONSE = {
+    "success": True,
+    "type": "transaction",
+    "decoded": {"tx": {"fee": 100}},
+}
+
+
+@respx.mock
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        "http://localhost:3000",
+        "http://localhost:3000/",
+        "http://localhost:3000/api/v1",
+        "http://localhost:3000/api/v1/",
+    ],
+)
+async def test_async_base_url_normalization(base_url):
+    route = respx.post("http://localhost:3000/api/v1/simulate").mock(
+        return_value=httpx.Response(200, json=SIMULATE_RESPONSE)
+    )
+
+    async with AsyncStellarFootprintClient(base_url=base_url) as client:
+        result = await client.simulate(xdr="AAABBB")
+
+    assert route.called
+    assert result.success is True
 
 
 @respx.mock
@@ -105,7 +155,7 @@ async def test_async_simulate_raises_on_connection_error():
         side_effect=httpx.ConnectError("refused")
     )
 
-    async with AsyncStellarFootprintClient(base_url=BASE) as client:
+    async with AsyncStellarFootprintClient(base_url=BASE, retries=0) as client:
         with pytest.raises(StellarFootprintError):
             await client.simulate(xdr="AAABBB")
 
@@ -124,6 +174,70 @@ async def test_async_estimate_fee():
 
 
 @respx.mock
+async def test_async_estimate_fee_restore_and_extend():
+    route = respx.post(f"{BASE}/api/v1/estimate-fee").mock(
+        return_value=httpx.Response(200, json=FEE_RESPONSE)
+    )
+
+    async with AsyncStellarFootprintClient(base_url=BASE) as client:
+        await client.estimate_fee(
+            operation_type="restore",
+            footprint={"readOnly": [], "readWrite": ["KEY1"]},
+        )
+        await client.estimate_fee(
+            operation_type="extend",
+            xdr="EXTEND_XDR",
+            extend_to=600000,
+        )
+
+    restore_body = json.loads(route.calls[0].request.content)
+    assert restore_body == {
+        "network": "testnet",
+        "operationType": "restore",
+        "footprint": {"readOnly": [], "readWrite": ["KEY1"]},
+    }
+
+    extend_body = json.loads(route.calls[1].request.content)
+    assert extend_body == {
+        "network": "testnet",
+        "operationType": "extend",
+        "xdr": "EXTEND_XDR",
+        "extendTo": 600000,
+    }
+
+
+@respx.mock
+async def test_async_cost_breakdown():
+    route = respx.get(f"{BASE}/api/v1/simulate/cost-breakdown").mock(
+        return_value=httpx.Response(200, json=DETAILED_FEE_BREAKDOWN_RESPONSE)
+    )
+
+    async with AsyncStellarFootprintClient(base_url=BASE) as client:
+        breakdown = await client.cost_breakdown(cpu_insns="1000000", mem_bytes="204800")
+
+    assert isinstance(breakdown, DetailedFeeBreakdown)
+    assert breakdown.total_stroops == "5000"
+    assert breakdown.total_xlm == "0.0005000"
+    assert breakdown.breakdown.cpu_fee == "2500"
+    assert route.calls[0].request.url.params["cpuInsns"] == "1000000"
+
+
+@respx.mock
+async def test_async_decode_defaults_to_transaction():
+    route = respx.get(f"{BASE}/api/v1/decode").mock(
+        return_value=httpx.Response(200, json=DECODE_RESPONSE)
+    )
+
+    async with AsyncStellarFootprintClient(base_url=BASE) as client:
+        decoded = await client.decode(xdr="AAABBB")
+
+    assert isinstance(decoded, DecodeResult)
+    assert decoded.success is True
+    assert decoded.type == XdrType.TRANSACTION
+    assert route.calls[0].request.url.params["type"] == "transaction"
+
+
+@respx.mock
 async def test_async_diff():
     respx.post(f"{BASE}/api/v1/footprint/diff").mock(
         return_value=httpx.Response(200, json=DIFF_RESPONSE)
@@ -137,14 +251,105 @@ async def test_async_diff():
 
 
 @respx.mock
-async def test_async_api_key_forwarded():
+async def test_async_api_key_and_idempotency_key_forwarded():
     route = respx.post(f"{BASE}/api/v1/simulate").mock(
         return_value=httpx.Response(200, json=SIMULATE_RESPONSE)
     )
 
     async with AsyncStellarFootprintClient(base_url=BASE, api_key="async-key") as client:
-        await client.simulate(xdr="AAABBB")
+        await client.simulate(xdr="AAABBB", idempotency_key="async-idem-1")
 
     assert route.called
     request = route.calls[0].request
     assert request.headers.get("x-api-key") == "async-key"
+    assert request.headers.get("Idempotency-Key") == "async-idem-1"
+
+
+@respx.mock
+async def test_async_retries_on_503_and_succeeds(monkeypatch):
+    sleeps = []
+
+    async def fake_sleep(seconds):
+        sleeps.append(seconds)
+
+    monkeypatch.setattr("stellar_footprint.async_client.asyncio.sleep", fake_sleep)
+
+    route = respx.post(f"{BASE}/api/v1/simulate").mock(
+        side_effect=[
+            httpx.Response(503, json={"error": "Service unavailable"}),
+            httpx.Response(503, json={"error": "Service unavailable"}),
+            httpx.Response(200, json=SIMULATE_RESPONSE),
+        ]
+    )
+
+    async with AsyncStellarFootprintClient(base_url=BASE, retries=2, retry_delay=0.25) as client:
+        result = await client.simulate(xdr="AAABBB")
+
+    assert result.success is True
+    assert route.call_count == 3
+    assert len(sleeps) == 2
+
+
+@respx.mock
+async def test_async_honors_retry_after_on_429(monkeypatch):
+    sleeps = []
+
+    async def fake_sleep(seconds):
+        sleeps.append(seconds)
+
+    monkeypatch.setattr("stellar_footprint.async_client.asyncio.sleep", fake_sleep)
+
+    route = respx.post(f"{BASE}/api/v1/simulate").mock(
+        side_effect=[
+            httpx.Response(429, headers={"Retry-After": "2"}, json={"error": "Rate limited"}),
+            httpx.Response(200, json=SIMULATE_RESPONSE),
+        ]
+    )
+
+    async with AsyncStellarFootprintClient(base_url=BASE, retries=2, retry_delay=0.25) as client:
+        result = await client.simulate(xdr="AAABBB")
+
+    assert result.success is True
+    assert route.call_count == 2
+    assert sleeps == [2.0]
+
+
+@respx.mock
+async def test_async_no_retry_on_non_429_4xx(monkeypatch):
+    sleeps = []
+
+    async def fake_sleep(seconds):
+        sleeps.append(seconds)
+
+    monkeypatch.setattr("stellar_footprint.async_client.asyncio.sleep", fake_sleep)
+
+    route = respx.post(f"{BASE}/api/v1/simulate").mock(
+        return_value=httpx.Response(404, json={"success": False, "error": "Not found"})
+    )
+
+    async with AsyncStellarFootprintClient(base_url=BASE, retries=2, retry_delay=0.25) as client:
+        with pytest.raises(ServiceError) as exc_info:
+            await client.simulate(xdr="MISSING")
+
+    assert exc_info.value.status_code == 404
+    assert route.call_count == 1
+    assert sleeps == []
+
+
+@respx.mock
+async def test_async_health_raises_service_error_on_503(monkeypatch):
+    async def fake_sleep(_):
+        return None
+
+    monkeypatch.setattr("stellar_footprint.async_client.asyncio.sleep", fake_sleep)
+
+    route = respx.get(f"{BASE}/api/v1/health").mock(
+        return_value=httpx.Response(503, json={"error": "Unhealthy"})
+    )
+
+    async with AsyncStellarFootprintClient(base_url=BASE, retries=1, retry_delay=0.0) as client:
+        with pytest.raises(ServiceError) as exc_info:
+            await client.health()
+
+    assert exc_info.value.status_code == 503
+    assert route.call_count == 2
