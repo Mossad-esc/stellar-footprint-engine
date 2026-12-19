@@ -31,6 +31,13 @@ from .exceptions import ServiceError, StellarFootprintError
 from .models import (
     AssetInfo,
     AuthEntry,
+    BatchStreamCompleteData,
+    BatchStreamCompleteEvent,
+    BatchStreamEvent,
+    BatchStreamProgressData,
+    BatchStreamProgressEvent,
+    BatchStreamResultData,
+    BatchStreamResultEvent,
     ContractEvent,
     ContractInvocation,
     ContractType,
@@ -40,6 +47,8 @@ from .models import (
     FootprintBreakdown,
     FootprintDiff,
     FootprintEntry,
+    FootprintInput,
+    FootprintKeys,
     FootprintStats,
     Network,
     SacContract,
@@ -50,6 +59,7 @@ from .models import (
     TtlExtensionRecommendation,
     TtlInfo,
 )
+from .ws_client import AsyncStellarFootprintWsClient, StellarFootprintWsClient
 
 __version__ = "1.0.0"
 
@@ -57,6 +67,8 @@ __all__ = [
     # Clients
     "StellarFootprintClient",
     "AsyncStellarFootprintClient",
+    "StellarFootprintWsClient",
+    "AsyncStellarFootprintWsClient",
     # Exceptions
     "StellarFootprintError",
     "ServiceError",
@@ -72,6 +84,8 @@ __all__ = [
     "FootprintStats",
     "FootprintEntry",
     "Footprint",
+    "FootprintKeys",
+    "FootprintInput",
     "ContractInvocation",
     "AuthEntry",
     "ContractEvent",
@@ -81,4 +95,11 @@ __all__ = [
     "FeeBreakdownDetail",
     "FeeEstimate",
     "FootprintDiff",
+    "BatchStreamProgressData",
+    "BatchStreamResultData",
+    "BatchStreamCompleteData",
+    "BatchStreamProgressEvent",
+    "BatchStreamResultEvent",
+    "BatchStreamCompleteEvent",
+    "BatchStreamEvent",
 ]

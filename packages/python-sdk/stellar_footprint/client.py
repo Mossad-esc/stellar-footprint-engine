@@ -20,16 +20,21 @@ Usage::
 
 from __future__ import annotations
 
+import json
 import os
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Iterator, List, Literal, Optional, Union
 
 import httpx
 
+from ._sse import SseFrameParser
 from .exceptions import StellarFootprintError, ServiceError
 from .models import (
+    BatchStreamEvent,
     FeeEstimate,
     Footprint,
     FootprintDiff,
+    FootprintInput,
+    FootprintKeys,
     Network,
     SimulationResult,
 )
@@ -117,6 +122,38 @@ class StellarFootprintClient:
         data = self._post("/api/v1/simulate", payload)
         return SimulationResult.model_validate(data)
 
+    def simulate_batch_stream(
+        self,
+        xdrs: List[str],
+        network: Optional[Network] = None,
+    ) -> Iterator[BatchStreamEvent]:
+        """
+        Stream batch simulation progress and results via Server-Sent Events
+        (``GET /api/v1/simulate/batch/stream``).
+        """
+        params: Dict[str, str] = {
+            "xdrs": json.dumps(xdrs),
+            "network": (network or self.network).value,
+        }
+        parser = SseFrameParser()
+        try:
+            with self._client.stream(
+                "GET",
+                "/api/v1/simulate/batch/stream",
+                params=params,
+                headers={"Accept": "text/event-stream"},
+            ) as resp:
+                if resp.status_code >= 400:
+                    resp.read()
+                    self._unwrap(resp)
+                for chunk in resp.iter_text():
+                    for event in parser.feed(chunk):
+                        yield event
+                for event in parser.flush():
+                    yield event
+        except httpx.RequestError as exc:
+            raise StellarFootprintError(f"HTTP request failed: {exc}") from exc
+
     def estimate_fee(
         self,
         cpu_insns: str,
@@ -176,20 +213,64 @@ class StellarFootprintClient:
 
     def diff(
         self,
-        xdr1: str,
-        xdr2: str,
+        before: Union[str, FootprintInput, Dict[str, List[str]]],
+        after: Union[str, FootprintInput, Dict[str, List[str]]],
         network: Optional[Network] = None,
-    ) -> FootprintDiff:
+        format: Literal["json", "markdown"] = "json",
+    ) -> Union[FootprintDiff, str]:
         """
-        Compare the footprints of two transaction XDR strings.
+        Compare two footprints (either :class:`FootprintInput` / dict objects
+        or transaction XDR strings, which are simulated first to extract their
+        footprints).
         """
         payload: Dict[str, Any] = {
-            "xdr1": xdr1,
-            "xdr2": xdr2,
-            "network": (network or self.network).value,
+            "before": self._resolve_footprint_input(before, network),
+            "after": self._resolve_footprint_input(after, network),
         }
-        data = self._post("/api/v1/footprint/diff", payload)
+        path = (
+            "/api/v1/footprint/diff?format=markdown"
+            if format == "markdown"
+            else "/api/v1/footprint/diff"
+        )
+        if format == "markdown":
+            try:
+                resp = self._client.post(path, json=payload)
+            except httpx.RequestError as exc:
+                raise StellarFootprintError(f"HTTP request failed: {exc}") from exc
+            if resp.status_code >= 400:
+                self._unwrap(resp)
+            return resp.text
+
+        data = self._post(path, payload)
         return FootprintDiff.model_validate(data)
+
+    def _resolve_footprint_input(
+        self,
+        value: Union[str, FootprintKeys, Dict[str, List[str]]],
+        network: Optional[Network] = None,
+    ) -> Dict[str, List[str]]:
+        if isinstance(value, FootprintKeys):
+            return {"readOnly": value.read_only, "readWrite": value.read_write}
+        if isinstance(value, dict):
+            return {
+                "readOnly": list(value.get("readOnly") or value.get("read_only") or []),
+                "readWrite": list(value.get("readWrite") or value.get("read_write") or []),
+            }
+
+        sim = self.simulate(value, network=network)
+        if sim.raw_footprint is not None:
+            return {
+                "readOnly": sim.raw_footprint.read_only,
+                "readWrite": sim.raw_footprint.read_write,
+            }
+        if sim.footprint is not None:
+            return {
+                "readOnly": [entry.xdr for entry in sim.footprint.read_only],
+                "readWrite": [entry.xdr for entry in sim.footprint.read_write],
+            }
+        raise StellarFootprintError(
+            sim.error or "Unable to extract footprint from transaction XDR"
+        )
 
     def health(self) -> Dict[str, Any]:
         """Return the service health status."""

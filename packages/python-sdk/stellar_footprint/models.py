@@ -9,7 +9,7 @@ than raw dictionaries.
 from __future__ import annotations
 
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional, Union
 
 from pydantic import BaseModel, Field
 
@@ -193,6 +193,7 @@ class SimulationResult(BaseModel):
     ttl: Optional[Dict[str, TtlInfo]] = None
     ttl_warnings: Optional[List[str]] = Field(None, alias="ttlWarnings")
     optimized: Optional[bool] = None
+    raw_footprint: Optional["FootprintKeys"] = Field(None, alias="rawFootprint")
     footprint_stats: Optional[FootprintStats] = Field(None, alias="footprintStats")
     invocation: Optional[ContractInvocation] = None
     auth_entries: Optional[List[AuthEntry]] = Field(None, alias="authEntries")
@@ -234,16 +235,68 @@ class FeeEstimate(BaseModel):
     model_config = {"populate_by_name": True}
 
 
+class FootprintKeys(BaseModel):
+    """Raw ledger key XDR strings for ``readOnly`` and ``readWrite`` sets."""
+
+    read_only: List[str] = Field(default_factory=list, alias="readOnly")
+    read_write: List[str] = Field(default_factory=list, alias="readWrite")
+
+    model_config = {"populate_by_name": True}
+
+
+FootprintInput = FootprintKeys
+
+
 class FootprintDiff(BaseModel):
     """
     Result of comparing two transaction footprints via
     ``POST /api/v1/footprint/diff``.
     """
 
-    added: Optional[Footprint] = None
-    removed: Optional[Footprint] = None
-    moved: Optional[Dict[str, List[FootprintEntry]]] = None
-    unchanged: Optional[Footprint] = None
+    added: FootprintKeys = Field(default_factory=FootprintKeys)
+    removed: FootprintKeys = Field(default_factory=FootprintKeys)
+    unchanged: FootprintKeys = Field(default_factory=FootprintKeys)
+
+
+class BatchStreamProgressData(BaseModel):
+    index: int
+    total: int
+    status: str
+
+
+class BatchStreamResultData(BaseModel):
+    index: int
+    success: bool
+    footprint: Optional[Footprint] = None
+    cost: Optional[SimulationCost] = None
+    error: Optional[str] = None
+
+
+class BatchStreamCompleteData(BaseModel):
+    total: int
+    message: str
+
+
+class BatchStreamProgressEvent(BaseModel):
+    type: Literal["progress"] = "progress"
+    data: BatchStreamProgressData
+
+
+class BatchStreamResultEvent(BaseModel):
+    type: Literal["result"] = "result"
+    data: BatchStreamResultData
+
+
+class BatchStreamCompleteEvent(BaseModel):
+    type: Literal["complete"] = "complete"
+    data: BatchStreamCompleteData
+
+
+BatchStreamEvent = Union[
+    BatchStreamProgressEvent,
+    BatchStreamResultEvent,
+    BatchStreamCompleteEvent,
+]
 
 
 class ServiceResponse(BaseModel):
@@ -278,6 +331,16 @@ __all__ = [
     "SimulationResult",
     "FeeBreakdownDetail",
     "FeeEstimate",
+    "FootprintKeys",
+    "FootprintInput",
+    "FootprintDiff",
+    "BatchStreamProgressData",
+    "BatchStreamResultData",
+    "BatchStreamCompleteData",
+    "BatchStreamProgressEvent",
+    "BatchStreamResultEvent",
+    "BatchStreamCompleteEvent",
+    "BatchStreamEvent",
     "FootprintDiff",
     "ServiceResponse",
 ]

@@ -1,5 +1,7 @@
 export { StellarFootprintClient } from "./client";
 export { StellarFootprintError } from "./errors";
+export { StellarFootprintWsClient } from "./ws";
+export type { WsEventMap } from "./ws";
 export type {
   AssetInfo,
   AuthEntry,
@@ -8,6 +10,14 @@ export type {
   BatchSimulateItem,
   BatchSimulateOptions,
   BatchSimulateResult,
+  BatchStreamCompleteData,
+  BatchStreamCompleteEvent,
+  BatchStreamEvent,
+  BatchStreamOptions,
+  BatchStreamProgressData,
+  BatchStreamProgressEvent,
+  BatchStreamResultData,
+  BatchStreamResultEvent,
   BatchTransactionInput,
   ContractEvent,
   ContractInvocation,
@@ -35,5 +45,16 @@ export type {
   StorageStats,
   TtlExtensionRecommendation,
   TtlInfo,
+  WsChannel,
+  WsClientConfig,
+  WsConstructor,
+  WsErrorMessage,
+  WsLike,
+  WsNetworkStatusMessage,
+  WsServerMessage,
+  WsSimulationErrorMessage,
+  WsSimulationResultMessage,
+  WsSubscribedMessage,
+  WsUnsubscribedMessage,
   XdrType,
 } from "./types";

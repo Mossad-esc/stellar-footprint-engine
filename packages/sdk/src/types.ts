@@ -259,3 +259,133 @@ export interface DecodeResult {
   decoded?: unknown;
   error?: string;
 }
+
+export interface BatchStreamOptions {
+  network?: Network;
+  signal?: AbortSignal;
+}
+
+export interface BatchStreamProgressData {
+  index: number;
+  total: number;
+  status: string;
+}
+
+export interface BatchStreamResultData {
+  index: number;
+  success: boolean;
+  footprint: SimulateResult["footprint"] | null;
+  cost: SimulationCost | null;
+  error?: string;
+}
+
+export interface BatchStreamCompleteData {
+  total: number;
+  message: string;
+}
+
+export interface BatchStreamProgressEvent {
+  type: "progress";
+  data: BatchStreamProgressData;
+}
+
+export interface BatchStreamResultEvent {
+  type: "result";
+  data: BatchStreamResultData;
+}
+
+export interface BatchStreamCompleteEvent {
+  type: "complete";
+  data: BatchStreamCompleteData;
+}
+
+export type BatchStreamEvent =
+  | BatchStreamProgressEvent
+  | BatchStreamResultEvent
+  | BatchStreamCompleteEvent;
+
+export type WsChannel = "simulate" | "network_status";
+
+export interface WsLike {
+  readyState: number;
+  send(data: string): void;
+  close(code?: number, reason?: string): void;
+  ping?: () => void;
+  onopen?: ((event: unknown) => void) | null;
+  onclose?: ((event: { code?: number; reason?: string }) => void) | null;
+  onerror?: ((event: unknown) => void) | null;
+  onmessage?: ((event: { data: unknown }) => void) | null;
+  addEventListener?: (type: string, listener: (event: unknown) => void) => void;
+  removeEventListener?: (
+    type: string,
+    listener: (event: unknown) => void,
+  ) => void;
+}
+
+export type WsConstructor = new (
+  url: string,
+  options?: { headers?: Record<string, string> },
+) => WsLike;
+
+export interface WsClientConfig {
+  /** Base HTTP or WebSocket URL (default: "ws://localhost:3000/ws"). */
+  url?: string;
+  /** Optional API key sent in the x-api-key header. */
+  apiKey?: string;
+  /** Optional bearer token sent in the Authorization header. */
+  token?: string;
+  /** Additional headers for Node.js / custom WebSocket implementations. */
+  headers?: Record<string, string>;
+  /** Reconnect automatically on unexpected close (default: true). */
+  reconnect?: boolean;
+  /** Maximum reconnect attempts (default: 5). */
+  maxReconnectAttempts?: number;
+  /** Base delay in ms for exponential backoff (default: 500). */
+  reconnectDelayMs?: number;
+  /** Optional client-side ping interval in ms; 0 disables (default: 0). */
+  heartbeatIntervalMs?: number;
+  /** Timeout in ms for simulate / subscribe requests (default: 30000). */
+  requestTimeoutMs?: number;
+  /** Custom WebSocket constructor (defaults to globalThis.WebSocket). */
+  WebSocket?: WsConstructor;
+}
+
+export interface WsSubscribedMessage {
+  type: "subscribed";
+  channel: WsChannel;
+}
+
+export interface WsUnsubscribedMessage {
+  type: "unsubscribed";
+  channel: WsChannel;
+}
+
+export interface WsSimulationResultMessage extends SimulateResult {
+  type: "simulation_result";
+  id?: string;
+}
+
+export interface WsSimulationErrorMessage {
+  type: "simulation_error";
+  id?: string;
+  error: string;
+}
+
+export interface WsNetworkStatusMessage {
+  type: "network_status";
+  network: Network;
+  [key: string]: unknown;
+}
+
+export interface WsErrorMessage {
+  type: "error";
+  message: string;
+}
+
+export type WsServerMessage =
+  | WsSubscribedMessage
+  | WsUnsubscribedMessage
+  | WsSimulationResultMessage
+  | WsSimulationErrorMessage
+  | WsNetworkStatusMessage
+  | WsErrorMessage;
