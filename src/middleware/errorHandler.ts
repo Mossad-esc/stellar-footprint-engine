@@ -1,7 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 
 import { ErrorCode, getErrorCodeByMessage } from "../constants";
-import { Translations, getTranslations } from "../i18n";
+import { Translations, getTranslations, resolveLocale } from "../i18n";
 import { en } from "../i18n/en";
 import { ProblemDetails, ResponseEnvelope } from "../types";
 import { AppError } from "../utils/AppError";
@@ -91,10 +91,14 @@ export function errorHandler(
   res: Response,
   _next: NextFunction,
 ): void {
-  const t = getTranslations(req.headers["accept-language"]);
+  const acceptLanguage = req.headers["accept-language"];
+  const t = getTranslations(acceptLanguage);
+  const locale = resolveLocale(acceptLanguage);
+  res.set("Content-Language", locale);
 
   if (isPayloadTooLargeError(err)) {
     const code = ErrorCode.PAYLOAD_TOO_LARGE ?? ErrorCode.FORBIDDEN;
+    const payloadMessage = t.PAYLOAD_TOO_LARGE ?? PAYLOAD_TOO_LARGE_MESSAGE;
 
     if (acceptsProblemJson(req)) {
       res.set("Content-Type", "application/problem+json");
@@ -102,7 +106,7 @@ export function errorHandler(
         type: `https://docs.stellarfootprint.org/errors/${code}`,
         title: titleForCode(code),
         status: 413,
-        detail: PAYLOAD_TOO_LARGE_MESSAGE,
+        detail: payloadMessage,
         instance: req.path ?? req.url ?? "/",
       } satisfies ProblemDetails);
       return;
@@ -110,7 +114,7 @@ export function errorHandler(
 
     res.status(413).json({
       success: false,
-      error: PAYLOAD_TOO_LARGE_MESSAGE,
+      error: payloadMessage,
       code,
       ...(res.locals.requestId
         ? { requestId: res.locals.requestId as string }
@@ -129,7 +133,7 @@ export function errorHandler(
         type: `https://docs.stellarfootprint.org/errors/${code}`,
         title: titleForCode(code),
         status: 503,
-        detail: err.message,
+        detail: t.CIRCUIT_OPEN,
         instance: req.path ?? req.url ?? "/",
       } satisfies ProblemDetails);
       return;
@@ -153,12 +157,15 @@ export function errorHandler(
   const rawMessage =
     err instanceof Error && err.message ? err.message : "Internal server error";
 
-  const key = enValueToKey[rawMessage];
-  const message = key ? (t[key] as string) : rawMessage;
   const code =
     isAppError(err) && err.code
       ? err.code
       : getErrorCodeByMessage(rawMessage, statusCode);
+
+  const key = enValueToKey[rawMessage];
+  const message = key
+    ? (t[key] as string)
+    : (t[code as keyof Translations] as string | undefined) ?? rawMessage;
 
   if (acceptsProblemJson(req)) {
     res.set("Content-Type", "application/problem+json");
@@ -166,7 +173,7 @@ export function errorHandler(
       type: `https://docs.stellarfootprint.org/errors/${code}`,
       title: titleForCode(code),
       status: statusCode,
-      detail: rawMessage,
+      detail: message,
       instance: req.path ?? req.url ?? "/",
     } satisfies ProblemDetails);
     return;
