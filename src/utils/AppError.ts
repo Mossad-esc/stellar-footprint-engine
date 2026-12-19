@@ -9,6 +9,7 @@ export class AppError extends Error {
    * @param message - Error message
    * @param statusCode - HTTP status code (400-599, defaults to 500)
    * @param code - Machine-readable error code
+   * @param details - Optional field-level validation details
    */
   constructor(
     message: string,
