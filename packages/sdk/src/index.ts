@@ -1,7 +1,9 @@
 export { StellarFootprintClient } from "./client";
 export { StellarFootprintError } from "./errors";
-export { StellarFootprintWsClient } from "./ws";
-export type { WsEventMap } from "./ws";
+export {
+  DEFAULT_WEBHOOK_TOLERANCE_SECONDS,
+  verifyWebhookSignature,
+} from "./webhook";
 export type {
   AssetInfo,
   AuthEntry,
@@ -19,6 +21,8 @@ export type {
   BatchStreamResultData,
   BatchStreamResultEvent,
   BatchTransactionInput,
+  CacheInvalidationResult,
+  ContractCacheInvalidationResult,
   ContractEvent,
   ContractInvocation,
   ContractType,
@@ -34,27 +38,21 @@ export type {
   FootprintInput,
   FootprintStats,
   Network,
+  RequestOptions,
   ResponseEnvelope,
+  RetrySimulationJobResult,
+  RpcEndpointStatus,
   SacContract,
   SignerThresholdReport,
   SimulateOptions,
   SimulateResult,
   SimulationCost,
+  SimulationJob,
   StellarFootprintClientConfig,
   StorageCategory,
   StorageStats,
   TtlExtensionRecommendation,
   TtlInfo,
-  WsChannel,
-  WsClientConfig,
-  WsConstructor,
-  WsErrorMessage,
-  WsLike,
-  WsNetworkStatusMessage,
-  WsServerMessage,
-  WsSimulationErrorMessage,
-  WsSimulationResultMessage,
-  WsSubscribedMessage,
-  WsUnsubscribedMessage,
+  WebhookJobStatus,
   XdrType,
 } from "./types";

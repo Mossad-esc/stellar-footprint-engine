@@ -21,6 +21,17 @@ export interface ResponseEnvelope<T = unknown> {
   code?: string;
 }
 
+export interface RequestOptions {
+  /** Optional AbortSignal to cancel the request (no retries on abort). */
+  signal?: AbortSignal;
+  /** Optional Idempotency-Key header for safe retries of mutating requests. */
+  idempotencyKey?: string;
+  /** Optional per-request X-Request-Id correlation header override. */
+  requestId?: string;
+  /** Optional per-request Accept-Language header override. */
+  locale?: string;
+}
+
 export interface StellarFootprintClientConfig {
   /** Base URL of the Stellar Footprint Engine API (default: "http://localhost:3000/api/v1"). */
   baseURL?: string;
@@ -32,10 +43,20 @@ export interface StellarFootprintClientConfig {
   retryDelayMs?: number;
   /** Optional API key sent in the X-API-Key header. */
   apiKey?: string;
+  /** Optional admin key sent in the X-Admin-Key header (and Authorization: Bearer if bearerToken is unset). */
+  adminKey?: string;
+  /** Optional bearer token sent in the Authorization: Bearer header. */
+  bearerToken?: string;
+  /** Optional default X-Request-Id correlation header. */
+  requestId?: string;
+  /** Optional default Accept-Language header (e.g. "en-US", "fr"). */
+  locale?: string;
   /** Additional default headers to include with every request. */
   headers?: Record<string, string>;
   /** Custom fetch implementation (defaults to globalThis.fetch). */
   fetch?: typeof globalThis.fetch;
+  /** Enable conditional ETag / If-None-Match caching (default: true). */
+  etagCache?: boolean;
 }
 
 export interface AssetInfo {
@@ -150,10 +171,12 @@ export interface SimulationCost {
   ttlExtension?: TtlExtensionRecommendation;
 }
 
-export interface SimulateOptions {
+export interface SimulateOptions extends RequestOptions {
   network?: Network;
   webhookUrl?: string;
   ledgerSequence?: number;
+  dryRun?: boolean;
+  maxLedgerAge?: number;
 }
 
 export interface SimulateResult {
@@ -203,7 +226,7 @@ export interface BatchTransactionInput {
   ledgerSequence?: number;
 }
 
-export interface BatchSimulateOptions {
+export interface BatchSimulateOptions extends RequestOptions {
   network?: Network;
 }
 
@@ -215,7 +238,7 @@ export interface BatchSimulateResult {
   results: BatchSimulateItem[];
 }
 
-export interface EstimateFeeOptions {
+export interface EstimateFeeOptions extends RequestOptions {
   cpuInsns?: string;
   memBytes?: string;
   network?: Network;
@@ -224,9 +247,35 @@ export interface EstimateFeeOptions {
   extendTo?: number;
 }
 
-export interface EstimateFeeRequest extends EstimateFeeOptions {
-  xdr?: string;
-}
+export type EstimateFeeRequest =
+  | {
+      operationType?: "invoke";
+      cpuInsns: string;
+      memBytes: string;
+      xdr?: string;
+      network?: Network;
+    }
+  | {
+      operationType?: "invoke";
+      xdr: string;
+      cpuInsns?: string;
+      memBytes?: string;
+      network?: Network;
+    }
+  | {
+      operationType: "restore" | "extend";
+      xdr: string;
+      footprint?: FootprintInput;
+      extendTo?: number;
+      network?: Network;
+    }
+  | {
+      operationType: "restore" | "extend";
+      footprint: FootprintInput;
+      xdr?: string;
+      extendTo?: number;
+      network?: Network;
+    };
 
 export interface FeeEstimate {
   baseFee: string;
@@ -242,7 +291,7 @@ export interface FeeEstimate {
   };
 }
 
-export interface DiffFootprintsOptions {
+export interface DiffFootprintsOptions extends RequestOptions {
   network?: Network;
   format?: "json" | "markdown";
 }
@@ -260,132 +309,49 @@ export interface DecodeResult {
   error?: string;
 }
 
-export interface BatchStreamOptions {
-  network?: Network;
-  signal?: AbortSignal;
+export type WebhookJobStatus =
+  | "pending"
+  | "delivered"
+  | "failed"
+  | "dead_letter";
+
+export interface SimulationJob {
+  jobId: string;
+  webhookUrl: string;
+  status: WebhookJobStatus;
+  deliveryStatus: WebhookJobStatus;
+  createdAt: string;
+  completedAt?: string;
+  attempts: number;
+  maxRetries: number;
+  errorMessage?: string;
+  nextRetryAt?: string;
+  result?: SimulateResult;
 }
 
-export interface BatchStreamProgressData {
-  index: number;
-  total: number;
-  status: string;
+export interface RetrySimulationJobResult {
+  jobId: string;
+  status: WebhookJobStatus;
+  deliveryStatus: WebhookJobStatus;
+  message: string;
 }
 
-export interface BatchStreamResultData {
-  index: number;
+export interface CacheInvalidationResult {
+  message: string;
+  backend: string;
+}
+
+export interface ContractCacheInvalidationResult {
   success: boolean;
-  footprint: SimulateResult["footprint"] | null;
-  cost: SimulationCost | null;
-  error?: string;
+  purgedKeysCount: number;
 }
 
-export interface BatchStreamCompleteData {
-  total: number;
-  message: string;
+export interface RpcEndpointStatus {
+  network: string;
+  url: string;
+  requests: number;
+  errors: number;
+  totalLatencyMs?: number;
+  avgLatencyMs?: number;
+  circuitStatus: string;
 }
-
-export interface BatchStreamProgressEvent {
-  type: "progress";
-  data: BatchStreamProgressData;
-}
-
-export interface BatchStreamResultEvent {
-  type: "result";
-  data: BatchStreamResultData;
-}
-
-export interface BatchStreamCompleteEvent {
-  type: "complete";
-  data: BatchStreamCompleteData;
-}
-
-export type BatchStreamEvent =
-  | BatchStreamProgressEvent
-  | BatchStreamResultEvent
-  | BatchStreamCompleteEvent;
-
-export type WsChannel = "simulate" | "network_status";
-
-export interface WsLike {
-  readyState: number;
-  send(data: string): void;
-  close(code?: number, reason?: string): void;
-  ping?: () => void;
-  onopen?: ((event: unknown) => void) | null;
-  onclose?: ((event: { code?: number; reason?: string }) => void) | null;
-  onerror?: ((event: unknown) => void) | null;
-  onmessage?: ((event: { data: unknown }) => void) | null;
-  addEventListener?: (type: string, listener: (event: unknown) => void) => void;
-  removeEventListener?: (
-    type: string,
-    listener: (event: unknown) => void,
-  ) => void;
-}
-
-export type WsConstructor = new (
-  url: string,
-  options?: { headers?: Record<string, string> },
-) => WsLike;
-
-export interface WsClientConfig {
-  /** Base HTTP or WebSocket URL (default: "ws://localhost:3000/ws"). */
-  url?: string;
-  /** Optional API key sent in the x-api-key header. */
-  apiKey?: string;
-  /** Optional bearer token sent in the Authorization header. */
-  token?: string;
-  /** Additional headers for Node.js / custom WebSocket implementations. */
-  headers?: Record<string, string>;
-  /** Reconnect automatically on unexpected close (default: true). */
-  reconnect?: boolean;
-  /** Maximum reconnect attempts (default: 5). */
-  maxReconnectAttempts?: number;
-  /** Base delay in ms for exponential backoff (default: 500). */
-  reconnectDelayMs?: number;
-  /** Optional client-side ping interval in ms; 0 disables (default: 0). */
-  heartbeatIntervalMs?: number;
-  /** Timeout in ms for simulate / subscribe requests (default: 30000). */
-  requestTimeoutMs?: number;
-  /** Custom WebSocket constructor (defaults to globalThis.WebSocket). */
-  WebSocket?: WsConstructor;
-}
-
-export interface WsSubscribedMessage {
-  type: "subscribed";
-  channel: WsChannel;
-}
-
-export interface WsUnsubscribedMessage {
-  type: "unsubscribed";
-  channel: WsChannel;
-}
-
-export interface WsSimulationResultMessage extends SimulateResult {
-  type: "simulation_result";
-  id?: string;
-}
-
-export interface WsSimulationErrorMessage {
-  type: "simulation_error";
-  id?: string;
-  error: string;
-}
-
-export interface WsNetworkStatusMessage {
-  type: "network_status";
-  network: Network;
-  [key: string]: unknown;
-}
-
-export interface WsErrorMessage {
-  type: "error";
-  message: string;
-}
-
-export type WsServerMessage =
-  | WsSubscribedMessage
-  | WsUnsubscribedMessage
-  | WsSimulationResultMessage
-  | WsSimulationErrorMessage
-  | WsNetworkStatusMessage
-  | WsErrorMessage;
