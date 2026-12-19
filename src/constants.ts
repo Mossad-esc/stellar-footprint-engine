@@ -47,6 +47,38 @@ export const CACHE_TTL = {
 export const CACHE_TTL_MS =
   parseInt(process.env.CACHE_TTL_MS ?? "60000", 10) || 60000;
 
+/**
+ * Schema version for cached payloads. Bump this whenever the shape of a
+ * cached response changes so that incompatible legacy entries are isolated
+ * (and can be purged with `pnpm run cache:flush-version <version>`).
+ */
+export const CACHE_SCHEMA_VERSION = "v2";
+
+/** Root namespace for all Redis keys written by this service. */
+export const CACHE_KEY_ROOT = "sfe";
+
+/** Prefix shared by every simulation cache key: `sfe:<version>:sim:`. */
+export const SIMULATION_CACHE_KEY_PREFIX = `${CACHE_KEY_ROOT}:${CACHE_SCHEMA_VERSION}:sim:`;
+
+/**
+ * Build a fully namespaced simulation cache key.
+ * Result shape: `sfe:${CACHE_SCHEMA_VERSION}:sim:<suffix>`.
+ */
+export function buildSimulationCacheKey(suffix: string): string {
+  return `${SIMULATION_CACHE_KEY_PREFIX}${suffix}`;
+}
+
+/**
+ * Build the key prefix for an arbitrary schema version, used by the
+ * cache-flush utility to scan and delete obsolete versioned keys.
+ */
+export function buildCacheKeyPrefix(
+  version: string,
+  namespace = "sim",
+): string {
+  return `${CACHE_KEY_ROOT}:${version}:${namespace}:`;
+}
+
 /** Simulation result LRU cache — configurable via env vars */
 export const SIMULATION_CACHE_TTL_MS =
   (parseInt(process.env.CACHE_TTL_SECONDS ?? "60", 10) || 60) * 1000;
@@ -59,8 +91,32 @@ export const BATCH_MAX_SIZE =
     ? _batchMaxSizeEnv
     : 10;
 
+/**
+ * Maximum RPC response payload size accepted before the response is rejected.
+ * Configurable via RPC_MAX_PAYLOAD_BYTES env var. Default: 10 MB.
+ */
+export const RPC_MAX_PAYLOAD_BYTES =
+  parseInt(process.env.RPC_MAX_PAYLOAD_BYTES ?? String(10 * 1024 * 1024), 10) ||
+  10 * 1024 * 1024;
+
+/**
+ * Payload size (bytes) above which a warning is emitted and diagnostic events
+ * are truncated to preserve essential footprint data. Default: 2 MB.
+ */
+export const RPC_PAYLOAD_WARN_BYTES =
+  parseInt(process.env.RPC_PAYLOAD_WARN_BYTES ?? String(2 * 1024 * 1024), 10) ||
+  2 * 1024 * 1024;
+
+/**
+ * Maximum number of diagnostic events retained when the payload exceeds the
+ * warn threshold. Default: 50.
+ */
+export const RPC_DIAGNOSTIC_EVENT_TRUNCATION_LIMIT =
+  parseInt(process.env.RPC_DIAGNOSTIC_EVENT_TRUNCATION_LIMIT ?? "50", 10) || 50;
+
 export enum ErrorCode {
   MISSING_XDR = "MISSING_XDR",
+  UNSUPPORTED_ENVELOPE_TYPE = "UNSUPPORTED_ENVELOPE_TYPE",
   INVALID_NETWORK = "INVALID_NETWORK",
   RPC_URL_NOT_CONFIGURED = "RPC_URL_NOT_CONFIGURED",
   LEDGER_ENTRY_RESTORATION_REQUIRED = "LEDGER_ENTRY_RESTORATION_REQUIRED",
@@ -81,15 +137,42 @@ export enum ErrorCode {
   INVALID_LEDGER_SEQUENCE = "INVALID_LEDGER_SEQUENCE",
   BATCH_SIZE_EXCEEDED = "BATCH_SIZE_EXCEEDED",
   TRANSACTION_MISSING_SOROBAN_OPERATION = "TRANSACTION_MISSING_SOROBAN_OPERATION",
+  INVALID_OPERATION_COUNT = "INVALID_OPERATION_COUNT",
   RPC_SIMULATION_ERROR = "RPC_SIMULATION_ERROR",
   SIMULATION_RESTORE_REQUIRED = "SIMULATION_RESTORE_REQUIRED",
   SIMULATION_DATA_MISSING = "SIMULATION_DATA_MISSING",
+  RESOURCE_LIMIT_EXCEEDED = "RESOURCE_LIMIT_EXCEEDED",
+  DEPENDENCY_FAILED = "DEPENDENCY_FAILED",
   CIRCUIT_OPEN = "CIRCUIT_OPEN",
   JOB_NOT_FOUND = "JOB_NOT_FOUND",
   UNAUTHORIZED = "UNAUTHORIZED",
-  CONTRACT_NOT_FOUND = "CONTRACT_NOT_FOUND",
+  XDR_DEPTH_EXCEEDED = "XDR_DEPTH_EXCEEDED",
   INVALID_CONTRACT_ID = "INVALID_CONTRACT_ID",
+  PAYLOAD_TOO_LARGE = "PAYLOAD_TOO_LARGE",
+  RPC_PAYLOAD_TOO_LARGE = "RPC_PAYLOAD_TOO_LARGE",
 }
+
+/**
+ * Operation types that make an envelope a Soroban transaction. The Stellar
+ * protocol allows exactly one Soroban operation per transaction.
+ */
+export const SOROBAN_OPERATION_TYPES = [
+  "invokeHostFunction",
+  "extendFootprintTtl",
+  "restoreFootprint",
+] as const;
+
+export type SorobanOperationType = (typeof SOROBAN_OPERATION_TYPES)[number];
+
+export function isSorobanOperation(type: string): boolean {
+  return (SOROBAN_OPERATION_TYPES as readonly string[]).includes(type);
+}
+
+/** Maximum allowed recursion depth when decoding nested XDR ScVal/LedgerKey structures. */
+export const MAX_XDR_DEPTH = 32;
+
+/** Maximum allowed total node count when decoding recursive XDR structures. */
+export const MAX_XDR_NODES = 5000;
 
 export const ERROR_MESSAGES = {
   MISSING_XDR: "Missing required field: xdr",
@@ -101,6 +184,10 @@ export const ERROR_MESSAGES = {
     "Simulation succeeded but transactionData is missing; cannot extract footprint.",
   UNEXPECTED_ERROR: "Unexpected error",
   INVALID_LEDGER_SEQUENCE: "ledgerSequence must be a positive integer",
+  TRANSACTION_MISSING_SOROBAN_OPERATION:
+    "Transaction must contain a Soroban operation (invokeHostFunction, extendFootprintTtl, or restoreFootprint).",
+  INVALID_OPERATION_COUNT:
+    "Soroban transactions must contain exactly one Soroban operation",
 } as const;
 
 export function getErrorCodeByMessage(
@@ -130,6 +217,7 @@ export function getErrorCodeByMessage(
     case "cpuInsns and memBytes must be non-negative integer strings":
       return ErrorCode.INVALID_QUERY_PARAMETERS;
     case "Transaction must contain a Soroban operation (invokeHostFunction).":
+    case ERROR_MESSAGES.TRANSACTION_MISSING_SOROBAN_OPERATION:
       return ErrorCode.TRANSACTION_MISSING_SOROBAN_OPERATION;
     case "Too many failed requests. Try again later.":
     case "Too Many Requests":
@@ -150,6 +238,9 @@ export function getErrorCodeByMessage(
 
   if (message.startsWith("Invalid type.")) {
     return ErrorCode.INVALID_XDR_TYPE;
+  }
+  if (message.startsWith(ERROR_MESSAGES.INVALID_OPERATION_COUNT)) {
+    return ErrorCode.INVALID_OPERATION_COUNT;
   }
   if (message.startsWith("Invalid XDR")) {
     return ErrorCode.INVALID_XDR;

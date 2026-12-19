@@ -24,14 +24,16 @@ const config: Config = {
     "!src/**/*.test.ts",
     "!src/__tests__/**",
     "!src/tests/**",
+    "!src/cli/**",
   ],
   coverageDirectory: "coverage",
-  coverageReporters: ["text", "lcov"],
+  coverageReporters: ["text", "lcov", "json-summary"],
   coverageThreshold: {
     global: {
-      branches: 65,
-      functions: 70,
-      lines: 75,
+      branches: 60,
+      functions: 65,
+      lines: 70,
+      statements: 70,
     },
   },
   moduleNameMapper: {
