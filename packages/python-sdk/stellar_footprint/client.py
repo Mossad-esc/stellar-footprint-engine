@@ -20,34 +20,23 @@ Usage::
 
 from __future__ import annotations
 
+import json
 import os
-import time
-from typing import Any, Dict, Optional, Union
+from typing import Any, Dict, List, Optional, Union, cast
 
 import httpx
 
-from ._base import (
-    DEFAULT_RETRIES,
-    DEFAULT_RETRY_DELAY,
-    build_cost_breakdown_params,
-    build_decode_params,
-    build_diff_payload,
-    build_estimate_fee_payload,
-    build_headers,
-    build_simulate_payload,
-    compute_retry_delay,
-    is_retryable_status,
-    normalize_base_url,
-    unwrap_response,
-)
-from .exceptions import StellarFootprintError
+from .exceptions import ServiceError, StellarFootprintError
 from .models import (
-    DecodeResult,
-    DetailedFeeBreakdown,
+    CacheInvalidationResult,
+    ContractCacheInvalidationResult,
     FeeEstimate,
-    Footprint,
     FootprintDiff,
+    FootprintInput,
     Network,
+    RetrySimulationJobResult,
+    RpcEndpointStatus,
+    SimulationJob,
     SimulationResult,
     XdrType,
 )
@@ -85,14 +74,18 @@ class StellarFootprintClient:
         api_key: Optional[str] = None,
         network: Network = Network.TESTNET,
         timeout: float = 30.0,
-        retries: int = DEFAULT_RETRIES,
-        retry_delay: float = DEFAULT_RETRY_DELAY,
+        etag_cache: bool = True,
     ) -> None:
         self._base_url = normalize_base_url(base_url)
         self._api_key = api_key or os.environ.get("SFE_API_KEY")
+        self._admin_key = admin_key or os.environ.get("SFE_ADMIN_KEY")
+        self._bearer_token = bearer_token
+        self._request_id = request_id
+        self._locale = locale
         self.network = network
-        self._retries = max(0, retries)
-        self._retry_delay = max(0.0, retry_delay)
+        self._etag_cache: Optional[Dict[str, Dict[str, Any]]] = (
+            {} if etag_cache else None
+        )
         self._client = httpx.Client(
             base_url=self._base_url,
             timeout=timeout,
@@ -121,7 +114,10 @@ class StellarFootprintClient:
         self,
         xdr: str,
         network: Optional[Network] = None,
-        idempotency_key: Optional[str] = None,
+        webhook_url: Optional[str] = None,
+        ledger_sequence: Optional[int] = None,
+        request_id: Optional[str] = None,
+        locale: Optional[str] = None,
     ) -> SimulationResult:
         """
         Simulate a Soroban transaction XDR.
@@ -130,14 +126,22 @@ class StellarFootprintClient:
         ----------
         xdr:             Base64-encoded Soroban transaction XDR envelope.
         network:         Network override (defaults to the client's ``network``).
-        idempotency_key: Optional ``Idempotency-Key`` header value.
-
-        Returns
-        -------
-        :class:`~stellar_footprint.models.SimulationResult`
+        webhook_url:     Optional HTTPS webhook URL for async simulation delivery.
+        ledger_sequence: Optional ledger sequence override.
         """
-        payload = build_simulate_payload(xdr, network or self.network)
-        data = self._post("/api/v1/simulate", payload, idempotency_key=idempotency_key)
+        payload: Dict[str, Any] = {
+            "xdr": xdr,
+            "network": (network or self.network).value,
+        }
+        if webhook_url is not None:
+            payload["webhookUrl"] = webhook_url
+        if ledger_sequence is not None:
+            payload["ledgerSequence"] = ledger_sequence
+        data = self._post(
+            "/api/v1/simulate",
+            payload,
+            headers=self._request_headers(request_id=request_id, locale=locale),
+        )
         return SimulationResult.model_validate(data)
 
     def estimate_fee(
@@ -146,10 +150,8 @@ class StellarFootprintClient:
         mem_bytes: Optional[str] = None,
         network: Optional[Network] = None,
         operation_type: Optional[str] = None,
-        footprint: Optional[Union[Footprint, Dict[str, Any]]] = None,
-        xdr: Optional[str] = None,
-        extend_to: Optional[int] = None,
-        idempotency_key: Optional[str] = None,
+        request_id: Optional[str] = None,
+        locale: Optional[str] = None,
     ) -> FeeEstimate:
         """
         Request a fee estimate from the service.
@@ -166,16 +168,18 @@ class StellarFootprintClient:
         extend_to:       Target ledger sequence for ``"extend"`` estimates.
         idempotency_key: Optional ``Idempotency-Key`` header value.
         """
-        payload = build_estimate_fee_payload(
-            network=network or self.network,
-            cpu_insns=cpu_insns,
-            mem_bytes=mem_bytes,
-            operation_type=operation_type,
-            footprint=footprint,
-            xdr=xdr,
-            extend_to=extend_to,
+        payload: Dict[str, Any] = {
+            "cpuInsns": cpu_insns,
+            "memBytes": mem_bytes,
+            "network": (network or self.network).value,
+        }
+        if operation_type:
+            payload["operationType"] = operation_type
+        data = self._post(
+            "/api/v1/estimate-fee",
+            payload,
+            headers=self._request_headers(request_id=request_id, locale=locale),
         )
-        data = self._post("/api/v1/estimate-fee", payload, idempotency_key=idempotency_key)
         return FeeEstimate.model_validate(data)
 
     def cost_breakdown(
@@ -183,96 +187,290 @@ class StellarFootprintClient:
         cpu_insns: str,
         mem_bytes: str,
         network: Optional[Network] = None,
-    ) -> DetailedFeeBreakdown:
+        request_id: Optional[str] = None,
+        locale: Optional[str] = None,
+    ) -> FeeEstimate:
         """
         Fetch the detailed fee/cost breakdown via the GET endpoint.
         """
-        params = build_cost_breakdown_params(
-            cpu_insns=cpu_insns,
-            mem_bytes=mem_bytes,
-            network=network or self.network,
+        net = (network or self.network).value
+        params = {
+            "cpuInsns": cpu_insns,
+            "memBytes": mem_bytes,
+            "network": net,
+        }
+        data = self._get(
+            "/api/v1/simulate/cost-breakdown",
+            params,
+            headers=self._request_headers(request_id=request_id, locale=locale),
         )
-        data = self._get("/api/v1/simulate/cost-breakdown", params)
-        return DetailedFeeBreakdown.model_validate(data)
+        return FeeEstimate.model_validate(data)
 
     def decode(
         self,
         xdr: str,
-        xdr_type: Union[XdrType, str] = XdrType.TRANSACTION,
-    ) -> DecodeResult:
+        xdr_type: str = "transaction",
+        request_id: Optional[str] = None,
+        locale: Optional[str] = None,
+    ) -> Dict[str, Any]:
         """
         Decode an XDR string to a typed :class:`~stellar_footprint.models.DecodeResult`.
 
         Parameters
         ----------
         xdr:      Base64-encoded XDR string.
-        xdr_type: XDR type (``XdrType.TRANSACTION``, ``XdrType.OPERATION``,
-                  ``XdrType.LEDGER_KEY``, or ``XdrType.AUTH_ENTRY``).
+        xdr_type: XDR type hint (``"transaction"``, ``"operation"``, ``"ledger_key"``, ``"auth_entry"``).
         """
-        params = build_decode_params(xdr, xdr_type)
-        data = self._get("/api/v1/decode", params)
-        return DecodeResult.model_validate(data)
+        params = {"xdr": xdr, "type": xdr_type}
+        data = self._get(
+            "/api/v1/decode",
+            params,
+            headers=self._request_headers(request_id=request_id, locale=locale),
+        )
+        return cast(Dict[str, Any], data)
 
     def diff(
         self,
-        xdr1: str,
-        xdr2: str,
+        before: Union[str, FootprintInput, Dict[str, List[str]]],
+        after: Union[str, FootprintInput, Dict[str, List[str]]],
         network: Optional[Network] = None,
-        idempotency_key: Optional[str] = None,
+        request_id: Optional[str] = None,
+        locale: Optional[str] = None,
     ) -> FootprintDiff:
         """
-        Compare the footprints of two transaction XDR strings.
+        Compare two footprints (either ``FootprintInput``/dicts or transaction XDR strings).
         """
-        payload = build_diff_payload(xdr1, xdr2, network or self.network)
-        data = self._post("/api/v1/footprint/diff", payload, idempotency_key=idempotency_key)
+        before_fp = self._resolve_footprint_input(
+            before, network=network, request_id=request_id, locale=locale
+        )
+        after_fp = self._resolve_footprint_input(
+            after, network=network, request_id=request_id, locale=locale
+        )
+        payload: Dict[str, Any] = {
+            "before": before_fp,
+            "after": after_fp,
+        }
+        data = self._post(
+            "/api/v1/footprint/diff",
+            payload,
+            headers=self._request_headers(request_id=request_id, locale=locale),
+        )
         return FootprintDiff.model_validate(data)
+
+    def get_simulation_job(
+        self,
+        job_id: str,
+        request_id: Optional[str] = None,
+        locale: Optional[str] = None,
+    ) -> SimulationJob:
+        """Fetch the status of an async webhook simulation job."""
+        data = self._get(
+            f"/api/v1/simulate/jobs/{job_id}",
+            headers=self._request_headers(request_id=request_id, locale=locale),
+        )
+        return SimulationJob.model_validate(data)
+
+    def retry_simulation_job(
+        self,
+        job_id: str,
+        request_id: Optional[str] = None,
+        locale: Optional[str] = None,
+    ) -> RetrySimulationJobResult:
+        """Manually redeliver a dead-lettered webhook simulation job."""
+        data = self._post(
+            f"/api/v1/simulate/jobs/{job_id}/retry",
+            headers=self._request_headers(request_id=request_id, locale=locale),
+        )
+        return RetrySimulationJobResult.model_validate(data)
+
+    def invalidate_cache(
+        self,
+        request_id: Optional[str] = None,
+        locale: Optional[str] = None,
+    ) -> CacheInvalidationResult:
+        """Flush all cache entries (admin endpoint)."""
+        data = self._delete(
+            "/api/v1/cache",
+            headers=self._request_headers(request_id=request_id, locale=locale),
+        )
+        return CacheInvalidationResult.model_validate(data)
+
+    def invalidate_contract_cache(
+        self,
+        contract_id: str,
+        request_id: Optional[str] = None,
+        locale: Optional[str] = None,
+    ) -> ContractCacheInvalidationResult:
+        """Invalidate cache entries for a specific contract ID (admin endpoint)."""
+        data = self._delete(
+            f"/api/v1/cache/contract/{contract_id}",
+            headers=self._request_headers(request_id=request_id, locale=locale),
+        )
+        return ContractCacheInvalidationResult.model_validate(data)
+
+    def get_rpc_status(
+        self,
+        request_id: Optional[str] = None,
+        locale: Optional[str] = None,
+    ) -> List[RpcEndpointStatus]:
+        """Fetch live RPC pool statistics and circuit breaker states (admin endpoint)."""
+        data = self._get(
+            "/api/v1/rpc/status",
+            headers=self._request_headers(request_id=request_id, locale=locale),
+        )
+        if isinstance(data, list):
+            return [RpcEndpointStatus.model_validate(item) for item in data]
+        return []
 
     def health(self) -> Dict[str, Any]:
         """Return the service health status."""
-        return self._get("/api/v1/health")  # type: ignore[no-any-return]
+        resp = self._client.get("/api/v1/health")
+        resp.raise_for_status()
+        return cast(Dict[str, Any], resp.json())
 
     # ──────────────────────────────────────────────────────────────────────────
     # Internal helpers
     # ──────────────────────────────────────────────────────────────────────────
 
-    def _post(
+    def _resolve_footprint_input(
         self,
-        path: str,
-        payload: Dict[str, Any],
-        idempotency_key: Optional[str] = None,
-    ) -> Any:
-        return self._request(
-            "POST",
-            path,
-            json=payload,
-            idempotency_key=idempotency_key,
+        value: Union[str, FootprintInput, Dict[str, List[str]]],
+        network: Optional[Network] = None,
+        request_id: Optional[str] = None,
+        locale: Optional[str] = None,
+    ) -> Dict[str, List[str]]:
+        if isinstance(value, FootprintInput):
+            return {"readOnly": value.read_only, "readWrite": value.read_write}
+        if isinstance(value, dict):
+            return {
+                "readOnly": value.get("readOnly", value.get("read_only", [])),
+                "readWrite": value.get("readWrite", value.get("read_write", [])),
+            }
+        sim = self.simulate(
+            value, network=network, request_id=request_id, locale=locale
+        )
+        if sim.raw_footprint is not None:
+            return {
+                "readOnly": sim.raw_footprint.read_only,
+                "readWrite": sim.raw_footprint.read_write,
+            }
+        if sim.footprint is not None:
+            return {
+                "readOnly": [e.xdr for e in sim.footprint.read_only],
+                "readWrite": [e.xdr for e in sim.footprint.read_write],
+            }
+        raise StellarFootprintError(
+            sim.error or "Unable to extract footprint from transaction XDR"
         )
 
-    def _get(
-        self,
-        path: str,
-        params: Optional[Dict[str, str]] = None,
-    ) -> Any:
-        return self._request("GET", path, params=params)
+    def _build_headers(self) -> Dict[str, str]:
+        headers: Dict[str, str] = {"Content-Type": "application/json"}
+        if self._api_key:
+            headers["x-api-key"] = self._api_key
+        if self._admin_key:
+            headers["x-admin-key"] = self._admin_key
+        bearer = self._bearer_token or self._admin_key
+        if bearer:
+            headers["authorization"] = f"Bearer {bearer}"
+        if self._request_id:
+            headers["x-request-id"] = self._request_id
+        if self._locale:
+            headers["accept-language"] = self._locale
+        return headers
 
-    def _request(
+    def _post(self, path: str, payload: Dict[str, Any]) -> Any:
+        cache_key = (
+            f"POST:{path}:{json.dumps(payload, sort_keys=True)}"
+            if self._etag_cache is not None
+            else None
+        )
+        cached = (
+            self._etag_cache.get(cache_key)
+            if self._etag_cache is not None and cache_key is not None
+            else None
+        )
+        req_headers = {"If-None-Match": cached["etag"]} if cached else None
+        try:
+            resp = self._client.post(path, json=payload, headers=req_headers)
+        except httpx.RequestError as exc:
+            raise StellarFootprintError(f"HTTP request failed: {exc}") from exc
+        result = self._unwrap(resp, cached=cached)
+        self._store_etag(cache_key, resp, result)
+        return result
+
+    def _get(self, path: str, params: Dict[str, str]) -> Any:
+        cache_key = (
+            f"GET:{path}:{json.dumps(params, sort_keys=True)}"
+            if self._etag_cache is not None
+            else None
+        )
+        cached = (
+            self._etag_cache.get(cache_key)
+            if self._etag_cache is not None and cache_key is not None
+            else None
+        )
+        req_headers = {"If-None-Match": cached["etag"]} if cached else None
+        try:
+            resp = self._client.get(path, params=params, headers=req_headers)
+        except httpx.RequestError as exc:
+            raise StellarFootprintError(f"HTTP request failed: {exc}") from exc
+        result = self._unwrap(resp, cached=cached)
+        self._store_etag(cache_key, resp, result)
+        return result
+
+    def _store_etag(
         self,
-        method: str,
-        path: str,
-        *,
-        json: Optional[Dict[str, Any]] = None,
-        params: Optional[Dict[str, str]] = None,
-        idempotency_key: Optional[str] = None,
+        cache_key: Optional[str],
+        resp: httpx.Response,
+        result: Any,
+    ) -> None:
+        if self._etag_cache is None or cache_key is None:
+            return
+        if resp.status_code == 200:
+            etag = resp.headers.get("etag")
+            if etag:
+                self._etag_cache[cache_key] = {"etag": etag, "data": result}
+
+    @staticmethod
+    def _unwrap(
+        resp: httpx.Response,
+        cached: Optional[Dict[str, Any]] = None,
     ) -> Any:
-        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
-        for attempt in range(self._retries + 1):
-            try:
-                resp = self._client.request(
-                    method,
-                    path,
-                    json=json,
-                    params=params,
-                    headers=headers,
+        if resp.status_code == 304:
+            if cached is not None:
+                return cached["data"]
+            raise StellarFootprintError(
+                "Received 304 Not Modified with no cached response"
+            )
+
+        try:
+            body = resp.json()
+        except Exception as exc:
+            raise StellarFootprintError(
+                f"Non-JSON response ({resp.status_code}): {resp.text[:200]}"
+            ) from exc
+
+        if resp.status_code >= 400:
+            error_msg = (
+                (
+                    body.get("error")
+                    or body.get("detail")
+                    or body.get("title")
+                    or body.get("message")
+                    or f"HTTP {resp.status_code}"
+                )
+                if isinstance(body, dict)
+                else f"HTTP {resp.status_code}"
+            )
+            raise ServiceError(error_msg, status_code=resp.status_code, body=body)
+
+        # Unwrap the ResponseEnvelope { success, data, error }
+        if isinstance(body, dict) and "data" in body:
+            if not body.get("success", True):
+                raise ServiceError(
+                    body.get("error") or "Service returned success=false",
+                    status_code=resp.status_code,
+                    body=body,
                 )
             except httpx.RequestError as exc:
                 if attempt >= self._retries:

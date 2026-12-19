@@ -3,16 +3,23 @@ import type {
   BatchSimulateOptions,
   BatchSimulateResult,
   BatchTransactionInput,
+  CacheInvalidationResult,
+  ContractCacheInvalidationResult,
   DecodeResult,
   DiffFootprintsOptions,
   EstimateFeeOptions,
   EstimateFeeRequest,
   FeeEstimate,
+  FeeOperationType,
   FootprintDiffResult,
   FootprintInput,
+  RequestOptions,
   ResponseEnvelope,
+  RetrySimulationJobResult,
+  RpcEndpointStatus,
   SimulateOptions,
   SimulateResult,
+  SimulationJob,
   StellarFootprintClientConfig,
   XdrType,
 } from "./types";
@@ -21,6 +28,7 @@ const DEFAULT_BASE_URL = "http://localhost:3000/api/v1";
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_RETRIES = 2;
 const DEFAULT_RETRY_DELAY_MS = 250;
+const JSON_CONTENT_TYPE_RE = /\bapplication\/(?:[\w.+-]+\+)?json\b/i;
 
 function normalizeBaseUrl(rawUrl: string): string {
   const trimmed = rawUrl.replace(/\/+$/, "");
@@ -52,14 +60,68 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function parseRetryAfterSeconds(headerValue: string | null): number | undefined {
+  if (!headerValue) return undefined;
+  const trimmed = headerValue.trim();
+  if (!trimmed) return undefined;
+  if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    return Math.max(0, Number(trimmed));
+  }
+  const dateMs = Date.parse(trimmed);
+  if (Number.isFinite(dateMs)) {
+    return Math.max(0, Math.ceil((dateMs - Date.now()) / 1000));
+  }
+  return undefined;
+}
+
+function computeRetryDelayMs(
+  baseDelayMs: number,
+  attempt: number,
+  retryAfterSeconds?: number,
+): number {
+  if (retryAfterSeconds !== undefined) {
+    const baseMs = Math.max(0, retryAfterSeconds * 1000);
+    const jitter = Math.floor(
+      Math.random() * Math.min(250, Math.max(1, baseMs * 0.1)),
+    );
+    return baseMs + jitter;
+  }
+  const expDelay = baseDelayMs * Math.pow(2, attempt);
+  return Math.floor(expDelay * (0.5 + Math.random() * 0.5));
+}
+
+function generateIdempotencyKey(): string {
+  if (typeof globalThis.crypto?.randomUUID === "function") {
+    return globalThis.crypto.randomUUID();
+  }
+  return `sfe-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function unwrapEnvelope<T>(response: ResponseEnvelope<T> | T): T {
+  if (
+    typeof response === "object" &&
+    response !== null &&
+    "data" in response &&
+    response.data !== undefined
+  ) {
+    return response.data;
+  }
+  return response as T;
+}
+
 export class StellarFootprintClient {
   private readonly baseURL: string;
   private readonly timeout: number;
   private readonly retries: number;
   private readonly retryDelayMs: number;
   private readonly apiKey?: string;
+  private readonly adminKey?: string;
+  private readonly bearerToken?: string;
+  private readonly requestId?: string;
+  private readonly locale?: string;
   private readonly defaultHeaders: Record<string, string>;
   private readonly fetchImpl: typeof globalThis.fetch;
+  private readonly etagCache?: Map<string, { etag: string; data: unknown }>;
 
   constructor(config: StellarFootprintClientConfig = {}) {
     this.baseURL = normalizeBaseUrl(config.baseURL ?? DEFAULT_BASE_URL);
@@ -70,15 +132,22 @@ export class StellarFootprintClient {
       config.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS,
     );
     this.apiKey = config.apiKey;
+    this.adminKey = config.adminKey;
+    this.bearerToken = config.bearerToken;
+    this.requestId = config.requestId;
+    this.locale = config.locale;
     this.defaultHeaders = config.headers ?? {};
+    if (config.etagCache !== false) {
+      this.etagCache = new Map();
+    }
 
-    const resolvedFetch = config.fetch ?? globalThis.fetch;
+    const resolvedFetch = config.fetch ?? globalThis.fetch?.bind(globalThis);
     if (typeof resolvedFetch !== "function") {
       throw new StellarFootprintError(
         "No fetch implementation available. Provide config.fetch or run in Node.js >= 18 / a modern browser.",
       );
     }
-    this.fetchImpl = resolvedFetch.bind(globalThis);
+    this.fetchImpl = resolvedFetch;
   }
 
   /**
@@ -95,7 +164,12 @@ export class StellarFootprintClient {
       );
     }
 
-    return this.request<SimulateResult>("/simulate", {
+    const query =
+      options.maxLedgerAge !== undefined
+        ? `?maxLedgerAge=${encodeURIComponent(String(options.maxLedgerAge))}`
+        : "";
+
+    return this.request<SimulateResult>(`/simulate${query}`, {
       method: "POST",
       body: {
         xdr,
@@ -106,7 +180,12 @@ export class StellarFootprintClient {
         ...(options.ledgerSequence !== undefined
           ? { ledgerSequence: options.ledgerSequence }
           : {}),
+        ...(options.dryRun !== undefined ? { dryRun: options.dryRun } : {}),
       },
+      signal: options.signal,
+      idempotencyKey: options.idempotencyKey,
+      requestId: options.requestId,
+      locale: options.locale,
     });
   }
 
@@ -133,29 +212,72 @@ export class StellarFootprintClient {
         transactions,
         ...(options.network !== undefined ? { network: options.network } : {}),
       },
+      signal: options.signal,
+      idempotencyKey: options.idempotencyKey,
+      requestId: options.requestId,
+      locale: options.locale,
     });
   }
 
   /**
    * Estimate transaction fees from an XDR or explicit resource/footprint options.
+   * When estimating an `"invoke"` operation from an XDR without `cpuInsns` and
+   * `memBytes`, the SDK simulates the XDR first to populate resource usage.
    */
   public async estimateFee(
     xdr: string,
     options?: EstimateFeeOptions,
   ): Promise<FeeEstimate>;
-  public async estimateFee(request: EstimateFeeRequest): Promise<FeeEstimate>;
   public async estimateFee(
-    xdrOrRequest: string | EstimateFeeRequest,
+    request: EstimateFeeRequest & RequestOptions,
+  ): Promise<FeeEstimate>;
+  public async estimateFee(
+    xdrOrRequest: string | (EstimateFeeRequest & RequestOptions),
     options: EstimateFeeOptions = {},
   ): Promise<FeeEstimate> {
-    const payload: EstimateFeeRequest =
+    const raw: EstimateFeeRequest & RequestOptions =
       typeof xdrOrRequest === "string"
         ? { xdr: xdrOrRequest, ...options }
-        : xdrOrRequest;
+        : { ...xdrOrRequest };
+
+    const operationType = payload.operationType as
+      | FeeOperationType
+      | undefined;
+    const isMaintenance =
+      operationType === "restore" || operationType === "extend";
+
+    if (!isMaintenance && (!payload.cpuInsns || !payload.memBytes)) {
+      if (typeof payload.xdr !== "string" || payload.xdr.length === 0) {
+        throw new StellarFootprintError(
+          "Invoke fee estimation requires cpuInsns and memBytes, or a transaction xdr to simulate",
+        );
+      }
+
+      const sim = await this.simulate(payload.xdr, {
+        network: payload.network as Network | undefined,
+      });
+
+      if (!sim.cost?.cpuInsns || !sim.cost?.memBytes) {
+        throw new StellarFootprintError(
+          sim.error ??
+            "Unable to extract cpuInsns and memBytes from transaction XDR simulation",
+          { code: sim.code, details: sim },
+        );
+      }
+
+      payload.cpuInsns = sim.cost.cpuInsns;
+      payload.memBytes = sim.cost.memBytes;
+    }
+
+    const { signal, idempotencyKey, requestId, locale, ...payload } = raw;
 
     return this.request<FeeEstimate>("/estimate-fee", {
       method: "POST",
       body: payload,
+      signal,
+      idempotencyKey,
+      requestId,
+      locale,
     });
   }
 
@@ -166,8 +288,23 @@ export class StellarFootprintClient {
   public async diffFootprints(
     xdrA: string | FootprintInput,
     xdrB: string | FootprintInput,
+    options: DiffFootprintsOptions & { format: "markdown" },
+  ): Promise<string>;
+  public async diffFootprints(
+    xdrA: string | FootprintInput,
+    xdrB: string | FootprintInput,
+    options?: DiffFootprintsOptions & { format?: "json" },
+  ): Promise<FootprintDiffResult>;
+  public async diffFootprints(
+    xdrA: string | FootprintInput,
+    xdrB: string | FootprintInput,
+    options: DiffFootprintsOptions,
+  ): Promise<FootprintDiffResult | string>;
+  public async diffFootprints(
+    xdrA: string | FootprintInput,
+    xdrB: string | FootprintInput,
     options: DiffFootprintsOptions = {},
-  ): Promise<FootprintDiffResult> {
+  ): Promise<FootprintDiffResult | string> {
     const [before, after] = await Promise.all([
       this.resolveFootprintInput(xdrA, options),
       this.resolveFootprintInput(xdrB, options),
@@ -175,22 +312,17 @@ export class StellarFootprintClient {
 
     const query = options.format === "markdown" ? "?format=markdown" : "";
     const response = await this.request<
-      ResponseEnvelope<FootprintDiffResult> | FootprintDiffResult
+      ResponseEnvelope<FootprintDiffResult> | FootprintDiffResult | string
     >(`/footprint/diff${query}`, {
       method: "POST",
       body: { before, after },
+      signal: options.signal,
+      idempotencyKey: options.idempotencyKey,
+      requestId: options.requestId,
+      locale: options.locale,
     });
 
-    if (
-      typeof response === "object" &&
-      response !== null &&
-      "data" in response &&
-      response.data !== undefined
-    ) {
-      return response.data;
-    }
-
-    return response as FootprintDiffResult;
+    return unwrapEnvelope(response);
   }
 
   /**
@@ -199,6 +331,7 @@ export class StellarFootprintClient {
   public async decode(
     xdr: string,
     type: XdrType = "transaction",
+    options: RequestOptions = {},
   ): Promise<DecodeResult> {
     if (!xdr || typeof xdr !== "string") {
       throw new StellarFootprintError("XDR must be a non-empty string");
@@ -207,7 +340,111 @@ export class StellarFootprintClient {
     const params = new URLSearchParams({ xdr, type });
     return this.request<DecodeResult>(`/decode?${params.toString()}`, {
       method: "GET",
+      signal: options.signal,
+      requestId: options.requestId,
+      locale: options.locale,
     });
+  }
+
+  /**
+   * Fetch the status of an async webhook simulation job.
+   */
+  public async getSimulationJob(
+    jobId: string,
+    options: RequestOptions = {},
+  ): Promise<SimulationJob> {
+    if (!jobId || typeof jobId !== "string") {
+      throw new StellarFootprintError("jobId must be a non-empty string");
+    }
+
+    const response = await this.request<
+      ResponseEnvelope<SimulationJob> | SimulationJob
+    >(`/simulate/jobs/${encodeURIComponent(jobId)}`, {
+      method: "GET",
+      signal: options.signal,
+      requestId: options.requestId,
+      locale: options.locale,
+    });
+
+    return unwrapEnvelope(response);
+  }
+
+  /**
+   * Manually redeliver a dead-lettered webhook simulation job.
+   */
+  public async retrySimulationJob(
+    jobId: string,
+    options: RequestOptions = {},
+  ): Promise<RetrySimulationJobResult> {
+    if (!jobId || typeof jobId !== "string") {
+      throw new StellarFootprintError("jobId must be a non-empty string");
+    }
+
+    const response = await this.request<
+      ResponseEnvelope<RetrySimulationJobResult> | RetrySimulationJobResult
+    >(`/simulate/jobs/${encodeURIComponent(jobId)}/retry`, {
+      method: "POST",
+      signal: options.signal,
+      idempotencyKey: options.idempotencyKey,
+      requestId: options.requestId,
+      locale: options.locale,
+    });
+
+    return unwrapEnvelope(response);
+  }
+
+  /**
+   * Flush all cache entries (admin endpoint).
+   */
+  public async invalidateCache(
+    options: RequestOptions = {},
+  ): Promise<CacheInvalidationResult> {
+    return this.request<CacheInvalidationResult>("/cache", {
+      method: "DELETE",
+      signal: options.signal,
+      requestId: options.requestId,
+      locale: options.locale,
+    });
+  }
+
+  /**
+   * Invalidate cache entries for a specific contract ID (admin endpoint).
+   */
+  public async invalidateContractCache(
+    contractId: string,
+    options: RequestOptions = {},
+  ): Promise<ContractCacheInvalidationResult> {
+    if (!contractId || typeof contractId !== "string") {
+      throw new StellarFootprintError("contractId must be a non-empty string");
+    }
+
+    return this.request<ContractCacheInvalidationResult>(
+      `/cache/contract/${encodeURIComponent(contractId)}`,
+      {
+        method: "DELETE",
+        signal: options.signal,
+        requestId: options.requestId,
+        locale: options.locale,
+      },
+    );
+  }
+
+  /**
+   * Fetch live RPC pool statistics and circuit breaker states (admin endpoint).
+   */
+  public async getRpcStatus(
+    options: RequestOptions = {},
+  ): Promise<RpcEndpointStatus[]> {
+    const response = await this.request<
+      ResponseEnvelope<RpcEndpointStatus[]> | RpcEndpointStatus[]
+    >("/rpc/status", {
+      method: "GET",
+      signal: options.signal,
+      requestId: options.requestId,
+      locale: options.locale,
+    });
+
+    return unwrapEnvelope(response);
   }
 
   private async resolveFootprintInput(
@@ -218,7 +455,12 @@ export class StellarFootprintClient {
       return input;
     }
 
-    const sim = await this.simulate(input, { network: options.network });
+    const sim = await this.simulate(input, {
+      network: options.network,
+      signal: options.signal,
+      requestId: options.requestId,
+      locale: options.locale,
+    });
     if (sim.rawFootprint) {
       return sim.rawFootprint;
     }
@@ -242,8 +484,22 @@ export class StellarFootprintClient {
 
   private async request<T>(
     path: string,
-    init: { method: "GET" | "POST" | "DELETE"; body?: unknown },
+    init: {
+      method: "GET" | "POST" | "DELETE";
+      body?: unknown;
+      signal?: AbortSignal;
+      idempotencyKey?: string;
+      requestId?: string;
+      locale?: string;
+    },
   ): Promise<T> {
+    if (init.signal?.aborted) {
+      throw new StellarFootprintError("Request aborted", {
+        code: "ABORTED",
+        cause: init.signal.reason,
+      });
+    }
+
     const url = `${this.baseURL}${path}`;
     const headers: Record<string, string> = {
       Accept: "application/json",
@@ -253,6 +509,26 @@ export class StellarFootprintClient {
     if (this.apiKey) {
       headers["X-API-Key"] = this.apiKey;
     }
+    if (this.adminKey) {
+      headers["X-Admin-Key"] = this.adminKey;
+    }
+    const bearer = this.bearerToken ?? this.adminKey;
+    if (bearer && !headers["Authorization"] && !headers["authorization"]) {
+      headers["Authorization"] = `Bearer ${bearer}`;
+    }
+    const requestId = init.requestId ?? this.requestId;
+    if (requestId) {
+      headers["X-Request-Id"] = requestId;
+    }
+    const locale = init.locale ?? this.locale;
+    if (locale) {
+      headers["Accept-Language"] = locale;
+    }
+    if (init.idempotencyKey) {
+      headers["Idempotency-Key"] = init.idempotencyKey;
+    } else if (init.method === "POST") {
+      headers["Idempotency-Key"] = generateIdempotencyKey();
+    }
 
     let bodyString: string | undefined;
     if (init.body !== undefined) {
@@ -260,21 +536,46 @@ export class StellarFootprintClient {
       bodyString = JSON.stringify(init.body);
     }
 
+    const cacheKey = `${init.method}:${url}:${bodyString ?? ""}`;
+    const cached = this.etagCache?.get(cacheKey);
+    if (cached && !headers["If-None-Match"] && !headers["if-none-match"]) {
+      headers["If-None-Match"] = cached.etag;
+    }
+
     let lastError: unknown;
 
     for (let attempt = 0; attempt <= this.retries; attempt++) {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), this.timeout);
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, this.timeout);
+
+      const onAbort = () => controller.abort(init.signal?.reason);
+      init.signal?.addEventListener("abort", onAbort, { once: true });
 
       try {
-        const response = await this.fetchImpl(url, {
-          method: init.method,
-          headers,
-          body: bodyString,
-          signal: controller.signal,
-        });
+        let payload: unknown;
+        let response: Response;
 
-        clearTimeout(timer);
+        try {
+          response = await this.fetchImpl(url, {
+            method: init.method,
+            headers,
+            body: bodyString,
+            signal: controller.signal,
+          });
+
+        if (response.status === 304) {
+          if (cached !== undefined) {
+            return cached.data as T;
+          }
+          throw new StellarFootprintError(
+            "Received 304 Not Modified with no cached response",
+            { status: 304 },
+          );
+        }
 
         const contentType = response.headers.get("content-type") ?? "";
         const payload = contentType.includes("application/json")
@@ -282,45 +583,81 @@ export class StellarFootprintClient {
           : await response.text();
 
         if (!response.ok) {
-          const message =
-            typeof payload === "object" &&
-            payload !== null &&
-            typeof payload.error === "string"
-              ? payload.error
-              : `Request failed with status ${response.status}`;
-          const code =
-            typeof payload === "object" &&
-            payload !== null &&
-            typeof payload.code === "string"
-              ? payload.code
+          const objPayload =
+            typeof payload === "object" && payload !== null
+              ? (payload as Record<string, unknown>)
               : undefined;
+
+          const message =
+            objPayload && typeof objPayload.error === "string"
+              ? objPayload.error
+              : objPayload && typeof objPayload.detail === "string"
+                ? objPayload.detail
+                : objPayload && typeof objPayload.title === "string"
+                  ? objPayload.title
+                  : objPayload && typeof objPayload.message === "string"
+                    ? objPayload.message
+                    : `Request failed with status ${response.status}`;
+
+          const code =
+            objPayload && typeof objPayload.code === "string"
+              ? objPayload.code
+              : undefined;
+
+          const respRequestId =
+            objPayload && typeof objPayload.requestId === "string"
+              ? objPayload.requestId
+              : (response.headers.get("x-request-id") ?? undefined);
+
+          const retryAfter =
+            parseRetryAfterSeconds(response.headers.get("retry-after")) ??
+            (objPayload && typeof objPayload.retryAfter === "number"
+              ? objPayload.retryAfter
+              : undefined);
 
           const err = new StellarFootprintError(message, {
             status: response.status,
             code,
             details: payload,
+            requestId: respRequestId,
+            retryAfter,
           });
 
           if (attempt < this.retries && isRetryableStatus(response.status)) {
             lastError = err;
-            await sleep(this.retryDelayMs * Math.pow(2, attempt));
+            await sleep(
+              computeRetryDelayMs(this.retryDelayMs, attempt, retryAfter),
+            );
             continue;
           }
 
           throw err;
         }
 
+        if (this.etagCache) {
+          const etag = response.headers.get("etag");
+          if (etag) {
+            this.etagCache.set(cacheKey, { etag, data: payload });
+          }
+        }
+
         return payload as T;
       } catch (err) {
-        clearTimeout(timer);
-
         if (err instanceof StellarFootprintError) {
           throw err;
         }
 
+        if (init.signal?.aborted) {
+          throw new StellarFootprintError("Request aborted", {
+            code: "ABORTED",
+            cause: err,
+          });
+        }
+
         const isAbort =
-          err instanceof Error &&
-          (err.name === "AbortError" || err.name === "TimeoutError");
+          timedOut ||
+          (err instanceof Error &&
+            (err.name === "AbortError" || err.name === "TimeoutError"));
 
         const wrapped = new StellarFootprintError(
           isAbort
@@ -336,7 +673,7 @@ export class StellarFootprintClient {
 
         if (attempt < this.retries) {
           lastError = wrapped;
-          await sleep(this.retryDelayMs * Math.pow(2, attempt));
+          await sleep(computeRetryDelayMs(this.retryDelayMs, attempt));
           continue;
         }
 

@@ -31,6 +31,8 @@ from .exceptions import ServiceError, StellarFootprintError
 from .models import (
     AssetInfo,
     AuthEntry,
+    CacheInvalidationResult,
+    ContractCacheInvalidationResult,
     ContractEvent,
     ContractInvocation,
     ContractType,
@@ -43,10 +45,17 @@ from .models import (
     FootprintBreakdown,
     FootprintDiff,
     FootprintEntry,
+    FootprintInput,
     FootprintStats,
+    InterfaceEstimation,
     Network,
+    RetrySimulationJobResult,
+    RpcEndpointStatus,
     SacContract,
+    SignerThresholdReport,
+    SignerWeight,
     SimulationCost,
+    SimulationJob,
     SimulationResult,
     StorageCategory,
     StorageStats,
@@ -54,6 +63,7 @@ from .models import (
     TtlInfo,
     XdrType,
 )
+from .webhook import verifyWebhookSignature, verify_webhook_signature
 
 __version__ = "1.0.0"
 
@@ -76,9 +86,14 @@ __all__ = [
     "FootprintBreakdown",
     "FootprintStats",
     "FootprintEntry",
+    "FootprintInput",
     "Footprint",
+    "InterfaceEstimation",
     "ContractInvocation",
+    "AuthorizationInvocation",
     "AuthEntry",
+    "SignerWeight",
+    "SignerThresholdReport",
     "ContractEvent",
     "SimulationCost",
     "SacContract",
@@ -89,4 +104,12 @@ __all__ = [
     "DetailedFeeBreakdown",
     "DecodeResult",
     "FootprintDiff",
+    "SimulationJob",
+    "RetrySimulationJobResult",
+    "CacheInvalidationResult",
+    "ContractCacheInvalidationResult",
+    "RpcEndpointStatus",
+    # Webhook helpers
+    "verify_webhook_signature",
+    "verifyWebhookSignature",
 ]

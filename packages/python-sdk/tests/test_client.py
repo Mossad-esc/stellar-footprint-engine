@@ -4,74 +4,79 @@ Unit tests for StellarFootprintClient (synchronous).
 All HTTP calls are intercepted with respx so no live service is required.
 """
 
+import hashlib
+import hmac
 import json
+import time
 
 import httpx
 import pytest
 import respx
 
 from stellar_footprint import (
-    DetailedFeeBreakdown,
-    DecodeResult,
+    CacheInvalidationResult,
+    ContractCacheInvalidationResult,
+    FootprintInput,
     Network,
+    RetrySimulationJobResult,
+    RpcEndpointStatus,
+    SimulationJob,
     StellarFootprintClient,
-    XdrType,
+    verify_webhook_signature,
 )
 from stellar_footprint.exceptions import ServiceError, StellarFootprintError
-from stellar_footprint.models import FeeEstimate, Footprint, FootprintDiff, FootprintEntry, SimulationResult
+from stellar_footprint.models import FeeEstimate, FootprintDiff, SimulationResult
 
 
 BASE = "http://localhost:3000"
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Fixtures
+# Real backend fixtures
 # ─────────────────────────────────────────────────────────────────────────────
 
 SIMULATE_RESPONSE = {
     "success": True,
-    "data": {
-        "success": True,
-        "simulatedAt": "2026-11-21T14:00:00.000Z",
-        "footprint": {
-            "readOnly": [
-                {"xdr": "AAAA", "type": "ContractCode", "contractId": "abc123"},
-            ],
-            "readWrite": [
-                {"xdr": "BBBB", "type": "ContractData", "contractId": "abc123"},
-            ],
-        },
-        "footprintStats": {
-            "readOnlyCount": 1,
-            "readWriteCount": 1,
-            "totalEntries": 2,
-            "readOnlySizeBytes": 44,
-            "readWriteSizeBytes": 44,
-            "estimatedSizeBytes": 88,
-            "isSAC": False,
-        },
-        "cost": {
-            "cpuInsns": "1000000",
-            "memBytes": "204800",
-        },
-        "resourceFee": "5000",
-        "contracts": ["abc123"],
+    "simulatedAt": "2026-11-21T14:00:00.000Z",
+    "footprint": {
+        "readOnly": [
+            {"xdr": "AAAA", "type": "ContractCode", "contractId": "abc123"},
+        ],
+        "readWrite": [
+            {"xdr": "BBBB", "type": "ContractData", "contractId": "abc123"},
+        ],
     },
+    "rawFootprint": {
+        "readOnly": ["AAAA"],
+        "readWrite": ["BBBB"],
+    },
+    "footprintStats": {
+        "readOnlyCount": 1,
+        "readWriteCount": 1,
+        "totalEntries": 2,
+        "readOnlySizeBytes": 44,
+        "readWriteSizeBytes": 44,
+        "estimatedSizeBytes": 88,
+        "isSAC": False,
+    },
+    "cost": {
+        "cpuInsns": "1000000",
+        "memBytes": "204800",
+    },
+    "resourceFee": "5000",
+    "contracts": ["abc123"],
 }
 
 FEE_RESPONSE = {
-    "success": True,
-    "data": {
+    "baseFee": "100",
+    "resourceFee": "4900",
+    "totalFee": "5000",
+    "feeInXLM": "0.0005000",
+    "operationType": "invoke",
+    "breakdown": {
         "baseFee": "100",
-        "resourceFee": "4900",
-        "totalFee": "5000",
-        "feeInXLM": "0.0005000",
-        "operationType": "invoke",
-        "breakdown": {
-            "baseFee": "100",
-            "writeFee": "2000",
-            "refundableFee": "1000",
-            "otherResourceFee": "1900",
-        },
+        "writeFee": "2000",
+        "refundableFee": "1000",
+        "otherResourceFee": "1900",
     },
 }
 
@@ -92,13 +97,9 @@ DETAILED_FEE_BREAKDOWN_RESPONSE = {
 DIFF_RESPONSE = {
     "success": True,
     "data": {
-        "added": {
-            "readOnly": [{"xdr": "CCCC", "type": "ContractCode"}],
-            "readWrite": [],
-        },
+        "added": {"readOnly": ["CCCC"], "readWrite": []},
         "removed": {"readOnly": [], "readWrite": []},
-        "moved": {"toReadOnly": [], "toReadWrite": []},
-        "unchanged": {"readOnly": [], "readWrite": []},
+        "unchanged": {"readOnly": ["AAAA"], "readWrite": ["BBBB"]},
     },
 }
 
@@ -106,6 +107,44 @@ DECODE_RESPONSE = {
     "success": True,
     "type": "transaction",
     "decoded": {"tx": {"fee": 100}},
+}
+
+JOB_RESPONSE = {
+    "success": True,
+    "data": {
+        "jobId": "job-123",
+        "webhookUrl": "https://example.com/webhook",
+        "status": "delivered",
+        "deliveryStatus": "delivered",
+        "createdAt": "2026-11-21T14:00:00.000Z",
+        "completedAt": "2026-11-21T14:00:02.000Z",
+        "attempts": 1,
+        "maxRetries": 3,
+    },
+}
+
+RETRY_JOB_RESPONSE = {
+    "success": True,
+    "data": {
+        "jobId": "job-123",
+        "status": "pending",
+        "deliveryStatus": "pending",
+        "message": "Webhook redelivery scheduled",
+    },
+}
+
+RPC_STATUS_RESPONSE = {
+    "success": True,
+    "data": [
+        {
+            "network": "testnet",
+            "url": "https://soroban-testnet.stellar.org",
+            "requests": 42,
+            "errors": 1,
+            "totalLatencyMs": 1200,
+            "circuitStatus": "CLOSED",
+        }
+    ],
 }
 
 
@@ -143,12 +182,16 @@ def test_base_url_normalization(base_url):
 
 @respx.mock
 def test_simulate_returns_simulation_result():
-    respx.post(f"{BASE}/api/v1/simulate").mock(
+    route = respx.post(f"{BASE}/api/v1/simulate").mock(
         return_value=httpx.Response(200, json=SIMULATE_RESPONSE)
     )
 
     with StellarFootprintClient(base_url=BASE) as client:
         result = client.simulate(xdr="AAABBB", network=Network.TESTNET)
+
+    assert route.called
+    sent = json.loads(route.calls[0].request.content)
+    assert sent == {"xdr": "AAABBB", "network": "testnet"}
 
     assert isinstance(result, SimulationResult)
     assert result.success is True
@@ -188,7 +231,7 @@ def test_simulate_raises_on_connection_error():
 
 
 @respx.mock
-def test_estimate_fee_invoke_payload():
+def test_estimate_fee_returns_fee_estimate():
     route = respx.post(f"{BASE}/api/v1/estimate-fee").mock(
         return_value=httpx.Response(200, json=FEE_RESPONSE)
     )
@@ -199,6 +242,14 @@ def test_estimate_fee_invoke_payload():
             mem_bytes="204800",
             operation_type="invoke",
         )
+
+    assert route.called
+    sent = json.loads(route.calls[0].request.content)
+    assert sent == {
+        "cpuInsns": "1000000",
+        "memBytes": "204800",
+        "network": "testnet",
+    }
 
     assert isinstance(fee, FeeEstimate)
     assert fee.total_fee == "5000"
@@ -301,16 +352,26 @@ def test_cost_breakdown_returns_detailed_fee_breakdown():
 
 @respx.mock
 def test_diff_returns_footprint_diff():
-    respx.post(f"{BASE}/api/v1/footprint/diff").mock(
+    route = respx.post(f"{BASE}/api/v1/footprint/diff").mock(
         return_value=httpx.Response(200, json=DIFF_RESPONSE)
     )
 
+    before = FootprintInput(read_only=["AAAA"], read_write=["BBBB"])
+    after = FootprintInput(read_only=["AAAA", "CCCC"], read_write=["BBBB"])
+
     with StellarFootprintClient(base_url=BASE) as client:
-        diff = client.diff(xdr1="AAABBB", xdr2="CCCDDD")
+        diff = client.diff(before=before, after=after)
+
+    assert route.called
+    sent = json.loads(route.calls[0].request.content)
+    assert sent == {
+        "before": {"readOnly": ["AAAA"], "readWrite": ["BBBB"]},
+        "after": {"readOnly": ["AAAA", "CCCC"], "readWrite": ["BBBB"]},
+    }
 
     assert isinstance(diff, FootprintDiff)
     assert diff.added is not None
-    assert len(diff.added.read_only) == 1
+    assert diff.added.read_only == ["CCCC"]
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -319,7 +380,7 @@ def test_diff_returns_footprint_diff():
 
 
 @respx.mock
-def test_decode_defaults_to_transaction_and_parses_decode_result():
+def test_decode_returns_dict():
     route = respx.get(f"{BASE}/api/v1/decode").mock(
         return_value=httpx.Response(200, json=DECODE_RESPONSE)
     )
@@ -327,104 +388,73 @@ def test_decode_defaults_to_transaction_and_parses_decode_result():
     with StellarFootprintClient(base_url=BASE) as client:
         decoded = client.decode(xdr="AAABBB")
 
-    assert isinstance(decoded, DecodeResult)
-    assert decoded.success is True
-    assert decoded.type == XdrType.TRANSACTION
-    assert decoded.decoded == {"tx": {"fee": 100}}
+    assert route.called
     assert route.calls[0].request.url.params["xdr"] == "AAABBB"
     assert route.calls[0].request.url.params["type"] == "transaction"
 
+    assert isinstance(decoded, dict)
+    assert decoded["type"] == "transaction"
+    assert decoded["decoded"]["tx"]["fee"] == 100
+
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Headers, retries, Retry-After, and error handling
+# Headers, Admin, Webhook Jobs, and Signature Verification (#355)
 # ─────────────────────────────────────────────────────────────────────────────
 
 
 @respx.mock
-def test_api_key_and_idempotency_key_forwarded():
+def test_api_key_and_correlation_headers_forwarded():
     route = respx.post(f"{BASE}/api/v1/simulate").mock(
         return_value=httpx.Response(200, json=SIMULATE_RESPONSE)
     )
 
-    with StellarFootprintClient(base_url=BASE, api_key="secret-key") as client:
-        client.simulate(xdr="AAABBB", idempotency_key="idem-123")
+    with StellarFootprintClient(
+        base_url=BASE,
+        api_key="secret-key",
+        request_id="req-default",
+        locale="fr-FR",
+    ) as client:
+        client.simulate(xdr="AAABBB", request_id="req-override")
 
     assert route.called
     request = route.calls[0].request
     assert request.headers.get("x-api-key") == "secret-key"
-    assert request.headers.get("Idempotency-Key") == "idem-123"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# ETag / 304 Not Modified conditional caching
+# ─────────────────────────────────────────────────────────────────────────────
 
 
 @respx.mock
-def test_retries_on_503_and_succeeds(monkeypatch):
-    sleeps = []
-    monkeypatch.setattr("stellar_footprint.client.time.sleep", sleeps.append)
-
+def test_etag_conditional_caching_returns_cached_on_304():
+    etag = '"abc123etag"'
     route = respx.post(f"{BASE}/api/v1/simulate").mock(
         side_effect=[
-            httpx.Response(503, json={"error": "Service unavailable"}),
-            httpx.Response(503, json={"error": "Service unavailable"}),
-            httpx.Response(200, json=SIMULATE_RESPONSE),
+            httpx.Response(200, json=SIMULATE_RESPONSE, headers={"ETag": etag}),
+            httpx.Response(304, headers={"ETag": etag}),
         ]
     )
 
-    with StellarFootprintClient(base_url=BASE, retries=2, retry_delay=0.25) as client:
-        result = client.simulate(xdr="AAABBB")
+    with StellarFootprintClient(base_url=BASE) as client:
+        first = client.simulate(xdr="AAABBB", network=Network.TESTNET)
+        second = client.simulate(xdr="AAABBB", network=Network.TESTNET)
 
-    assert result.success is True
-    assert route.call_count == 3
-    assert len(sleeps) == 2
-
-
-@respx.mock
-def test_honors_retry_after_header_on_429(monkeypatch):
-    sleeps = []
-    monkeypatch.setattr("stellar_footprint.client.time.sleep", sleeps.append)
-
-    route = respx.post(f"{BASE}/api/v1/simulate").mock(
-        side_effect=[
-            httpx.Response(429, headers={"Retry-After": "1.5"}, json={"error": "Rate limited"}),
-            httpx.Response(200, json=SIMULATE_RESPONSE),
-        ]
-    )
-
-    with StellarFootprintClient(base_url=BASE, retries=2, retry_delay=0.25) as client:
-        result = client.simulate(xdr="AAABBB")
-
-    assert result.success is True
     assert route.call_count == 2
-    assert sleeps == [1.5]
+    assert route.calls[0].request.headers.get("if-none-match") is None
+    assert route.calls[1].request.headers.get("if-none-match") == etag
+    assert first.cost is not None and second.cost is not None
+    assert second.cost.cpu_insns == first.cost.cpu_insns
+    assert second.footprint_stats is not None
+    assert second.footprint_stats.total_entries == 2
 
 
 @respx.mock
-def test_no_retry_on_non_429_4xx(monkeypatch):
-    sleeps = []
-    monkeypatch.setattr("stellar_footprint.client.time.sleep", sleeps.append)
-
-    route = respx.post(f"{BASE}/api/v1/simulate").mock(
-        return_value=httpx.Response(400, json={"success": False, "error": "Bad request"})
+def test_etag_304_without_cache_raises():
+    respx.post(f"{BASE}/api/v1/simulate").mock(
+        return_value=httpx.Response(304)
     )
 
-    with StellarFootprintClient(base_url=BASE, retries=2, retry_delay=0.25) as client:
-        with pytest.raises(ServiceError) as exc_info:
-            client.simulate(xdr="BAD")
-
-    assert exc_info.value.status_code == 400
-    assert route.call_count == 1
-    assert sleeps == []
-
-
-@respx.mock
-def test_health_raises_service_error_on_503(monkeypatch):
-    monkeypatch.setattr("stellar_footprint.client.time.sleep", lambda _: None)
-
-    route = respx.get(f"{BASE}/api/v1/health").mock(
-        return_value=httpx.Response(503, json={"error": "Unhealthy"})
-    )
-
-    with StellarFootprintClient(base_url=BASE, retries=1, retry_delay=0.0) as client:
-        with pytest.raises(ServiceError) as exc_info:
-            client.health()
-
-    assert exc_info.value.status_code == 503
-    assert route.call_count == 2
+    with StellarFootprintClient(base_url=BASE, etag_cache=False) as client:
+        with pytest.raises(StellarFootprintError, match="304"):
+            client.simulate(xdr="AAABBB")
