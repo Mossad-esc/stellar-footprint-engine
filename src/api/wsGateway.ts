@@ -351,76 +351,38 @@ function extractWsAuthToken(
     }
   }
 
-  const headerKey = req.headers["x-api-key"];
-  if (typeof headerKey === "string" && headerKey.trim() !== "") {
-    return headerKey.trim();
-  }
+    case "simulate": {
+      const xdr = msg.xdr as string | undefined;
+      const network = (msg.network as Network | undefined) || DEFAULT_NETWORK;
+      const id = msg.id;
 
-  const queryToken = query.get("token") ?? query.get("api_key");
-  if (queryToken) {
-    return queryToken;
-  }
-
-  // Browsers cannot set custom headers on a WebSocket handshake; the token may
-  // instead be carried as a Sec-WebSocket-Protocol subprotocol entry
-  // (e.g. `new WebSocket(url, ["bearer", apiKey])`).
-  const protocols = req.headers["sec-websocket-protocol"];
-  if (typeof protocols === "string") {
-    for (const entry of protocols.split(",")) {
-      const candidate = entry.trim();
-      if (candidate && candidate.toLowerCase() !== "bearer") {
-        return candidate;
+      if (!xdr) {
+        sendJson(ws, {
+          type: "simulation_error",
+          ...(id !== undefined ? { id } : {}),
+          error: "Missing required field: xdr",
+        });
+        return;
       }
     }
   }
 
-  return null;
-}
-
-function rejectUpgrade(socket: Duplex, statusLine: string): void {
-  try {
-    socket.write(`HTTP/1.1 ${statusLine}\r\nConnection: close\r\n\r\n`);
-  } catch (err) {
-    logger.warn({ err }, "wsGateway: failed to write upgrade rejection");
-  } finally {
-    socket.destroy();
-  }
-}
-
-function handleUpgrade(
-  server: WsServerLike,
-  req: http.IncomingMessage,
-  socket: Duplex,
-  head: Buffer,
-): void {
-  let pathname = "/";
-  let query = new URLSearchParams();
-  try {
-    const url = new URL(req.url ?? "/", "http://localhost");
-    pathname = url.pathname;
-    query = url.searchParams;
-  } catch (err) {
-    logger.warn({ err, url: req.url }, "wsGateway: unparsable upgrade URL");
-  }
-
-  if (pathname !== "/ws") {
-    rejectUpgrade(socket, "404 Not Found");
-    return;
-  }
-
-  const ip = req.socket.remoteAddress ?? "";
-  if (isIpBlocked(ip) || !isIpAllowed(ip)) {
-    rejectUpgrade(socket, "403 Forbidden");
-    return;
-  }
-
-  // When API keys are configured every upgrade must present a valid token;
-  // without configured keys the gateway stays open, as before.
-  if (resolveConfiguredKeys().length > 0) {
-    const token = extractWsAuthToken(req, query);
-    if (!verifyApiKeyToken(token)) {
-      rejectUpgrade(socket, "401 Unauthorized");
-      return;
+      simulateTransaction(xdr, network)
+        .then((result) => {
+          sendJson(ws, {
+            type: "simulation_result",
+            ...(id !== undefined ? { id } : {}),
+            ...result,
+          });
+        })
+        .catch((err: unknown) => {
+          sendJson(ws, {
+            type: "simulation_error",
+            ...(id !== undefined ? { id } : {}),
+            error: err instanceof Error ? err.message : "Simulation failed",
+          });
+        });
+      break;
     }
   }
 
