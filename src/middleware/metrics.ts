@@ -189,20 +189,33 @@ const rpcHedgedRequestsTotal = new client.Counter({
   registers: [register],
 });
 
+const ALLOWED_NETWORKS = new Set([
+  "mainnet",
+  "testnet",
+  "futurenet",
+  "standalone",
+]);
+
+export type CacheTier = "memory" | "redis";
+
 // Middleware to track HTTP metrics
 export function metricsMiddleware(
   req: Request,
   res: Response,
   next: NextFunction,
 ): void {
-  const start = Date.now();
+  const start = process.hrtime.bigint();
 
   res.on("finish", () => {
-    const duration = (Date.now() - start) / 1000;
-    const route = req.route?.path || req.path;
-    const isSimulateRoute = route.includes("/simulate");
+    const duration = Number(process.hrtime.bigint() - start) / 1_000_000_000;
+    const route = req.route ? `${req.baseUrl}${req.route.path}` : "unmatched";
+    const rawNetwork = req.body?.network;
     const network =
-      isSimulateRoute && req.body?.network ? (req.body.network as string) : "";
+      typeof rawNetwork === "string" && rawNetwork.length > 0
+        ? ALLOWED_NETWORKS.has(rawNetwork)
+          ? rawNetwork
+          : "unknown"
+        : "";
 
     httpRequestsTotal.inc({
       method: req.method,
@@ -226,19 +239,25 @@ export function metricsMiddleware(
 
 // Metrics tracking functions
 export const metrics = {
-  recordCacheHit: (cacheType: string = "simulation") => {
+  recordCacheHit: (
+    cacheType: string = "simulation",
+    tier: CacheTier = "memory",
+  ) => {
     cacheHitsTotal.inc({ cache_type: cacheType });
     cacheOperationsTotal.inc({
-      tier: "memory",
+      tier,
       operation: "get",
       status: "hit",
     });
   },
 
-  recordCacheMiss: (cacheType: string = "simulation") => {
+  recordCacheMiss: (
+    cacheType: string = "simulation",
+    tier: CacheTier = "memory",
+  ) => {
     cacheMissesTotal.inc({ cache_type: cacheType });
     cacheOperationsTotal.inc({
-      tier: "memory",
+      tier,
       operation: "get",
       status: "miss",
     });
