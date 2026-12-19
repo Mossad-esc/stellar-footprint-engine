@@ -189,6 +189,22 @@ const rpcHedgedRequestsTotal = new client.Counter({
   registers: [register],
 });
 
+// RPC circuit breaker state gauge (0 = closed, 1 = half-open, 2 = open)
+export type CircuitBreakerState = "closed" | "half-open" | "open";
+
+const CIRCUIT_BREAKER_STATE_VALUES: Record<CircuitBreakerState, number> = {
+  closed: 0,
+  "half-open": 1,
+  open: 2,
+};
+
+const rpcCircuitBreakerState = new client.Gauge({
+  name: "rpc_circuit_breaker_state",
+  help: "Current state of the RPC circuit breaker (0=closed, 1=half-open, 2=open)",
+  labelNames: ["network"],
+  registers: [register],
+});
+
 // Middleware to track HTTP metrics
 export function metricsMiddleware(
   req: Request,
@@ -338,6 +354,16 @@ export const metrics = {
    */
   recordHedgedRequest: (result: "dispatched" | "won") => {
     rpcHedgedRequestsTotal.inc({ result });
+  },
+
+  recordCircuitBreakerState: (
+    network: string,
+    state: CircuitBreakerState,
+  ) => {
+    rpcCircuitBreakerState.set(
+      { network },
+      CIRCUIT_BREAKER_STATE_VALUES[state],
+    );
   },
 
   getMetrics: async (): Promise<string> => {
