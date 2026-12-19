@@ -20,16 +20,32 @@ Usage::
 from __future__ import annotations
 
 import os
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Sequence, Union
 
 import httpx
 
 from .exceptions import StellarFootprintError, ServiceError
 from .models import (
+    BatchSimulateResult,
+    BatchTransactionInput,
+    ContractTtlResult,
+    DecodeBatchItem,
+    DecodeBatchResult,
+    DependentBatchResult,
+    DependentTx,
+    DryRunResult,
     FeeEstimate,
     FootprintDiff,
+    FootprintInput,
+    HealthStatus,
     Network,
+    NetworkStatusResult,
+    ReadinessStatus,
+    RestoreResult,
+    SimulateHistoryResult,
     SimulationResult,
+    SupportedNetworksResult,
+    ValidateResult,
 )
 
 
@@ -144,7 +160,7 @@ class AsyncStellarFootprintClient:
         data = await self._get("/api/v1/simulate/cost-breakdown", params)
         return FeeEstimate.model_validate(data)
 
-    async def decode(self, xdr: str, xdr_type: str = "TransactionEnvelope") -> Any:
+    async def decode(self, xdr: str, xdr_type: str = "transaction") -> Any:
         """
         Decode an XDR string to a human-readable Python dict.
         """
@@ -153,20 +169,164 @@ class AsyncStellarFootprintClient:
 
     async def diff(
         self,
-        xdr1: str,
-        xdr2: str,
+        before: Union[FootprintInput, Dict[str, List[str]], str],
+        after: Union[FootprintInput, Dict[str, List[str]], str],
         network: Optional[Network] = None,
+        output_format: Optional[str] = None,
     ) -> FootprintDiff:
         """
-        Compare the footprints of two transaction XDR strings.
+        Compare two footprints (FootprintInput/dict or transaction XDR strings).
         """
+        before_fp = await self._resolve_footprint_input(before, network)
+        after_fp = await self._resolve_footprint_input(after, network)
+        path = "/api/v1/footprint/diff"
+        if output_format == "markdown":
+            path = f"{path}?format=markdown"
+        payload: Dict[str, Any] = {"before": before_fp, "after": after_fp}
+        data = await self._post(path, payload)
+        return FootprintDiff.model_validate(data)
+
+    async def validate(
+        self,
+        xdr: str,
+        network: Optional[Network] = None,
+    ) -> ValidateResult:
+        """Validate transaction XDR without simulating via RPC."""
         payload: Dict[str, Any] = {
-            "xdr1": xdr1,
-            "xdr2": xdr2,
+            "xdr": xdr,
             "network": (network or self.network).value,
         }
-        data = await self._post("/api/v1/footprint/diff", payload)
-        return FootprintDiff.model_validate(data)
+        data = await self._post("/api/v1/validate", payload)
+        return ValidateResult.model_validate(data)
+
+    async def restore(
+        self,
+        xdr: str,
+        network: Optional[Network] = None,
+    ) -> RestoreResult:
+        """Build a restoration transaction if archived state restoration is needed."""
+        payload: Dict[str, Any] = {
+            "xdr": xdr,
+            "network": (network or self.network).value,
+        }
+        data = await self._post("/api/v1/restore", payload)
+        return RestoreResult.model_validate(data)
+
+    async def simulate_dry_run(
+        self,
+        xdr: str,
+        network: Optional[Network] = None,
+    ) -> DryRunResult:
+        """Parse transaction XDR locally and return metadata without calling RPC."""
+        payload: Dict[str, Any] = {
+            "xdr": xdr,
+            "network": (network or self.network).value,
+        }
+        data = await self._post("/api/v1/simulate/dry-run", payload)
+        return DryRunResult.model_validate(data)
+
+    async def get_contract_ttl(
+        self,
+        contract_id: str,
+        network: Optional[Network] = None,
+    ) -> ContractTtlResult:
+        """Fetch TTL information for a Soroban contract instance."""
+        params: Dict[str, str] = {"network": (network or self.network).value}
+        data = await self._get(f"/api/v1/contract/{contract_id}/ttl", params)
+        return ContractTtlResult.model_validate(data)
+
+    async def decode_batch(
+        self,
+        items: Sequence[Union[DecodeBatchItem, Dict[str, Any]]],
+    ) -> DecodeBatchResult:
+        """Decode multiple XDR strings in a single batch request."""
+        serialized = [
+            item.model_dump(exclude_none=True)
+            if isinstance(item, DecodeBatchItem)
+            else item
+            for item in items
+        ]
+        data = await self._post("/api/v1/decode/batch", {"items": serialized})
+        return DecodeBatchResult.model_validate(data)
+
+    async def network_status(
+        self,
+        network: Optional[Union[Network, str]] = None,
+    ) -> Union[NetworkStatusResult, Dict[str, Any]]:
+        """Get current network status (or all networks when network='all')."""
+        net = (
+            network.value
+            if isinstance(network, Network)
+            else (network or self.network.value)
+        )
+        data = await self._get("/api/v1/network/status", {"network": net})
+        if net == "all":
+            return data
+        return NetworkStatusResult.model_validate(data)
+
+    async def supported_networks(self) -> SupportedNetworksResult:
+        """List networks with configured RPC URLs."""
+        data = await self._get("/api/v1/simulate/supported-networks", {})
+        return SupportedNetworksResult.model_validate(data)
+
+    async def simulate_history(
+        self,
+        limit: Optional[int] = None,
+        offset: Optional[int] = None,
+        status: Optional[str] = None,
+    ) -> SimulateHistoryResult:
+        """Fetch recent simulation history for the caller's IP."""
+        params: Dict[str, str] = {}
+        if limit is not None:
+            params["limit"] = str(limit)
+        if offset is not None:
+            params["offset"] = str(offset)
+        if status is not None:
+            params["status"] = status
+        data = await self._get("/api/v1/simulate/history", params)
+        return SimulateHistoryResult.model_validate(data)
+
+    async def simulate_batch(
+        self,
+        transactions: Sequence[Union[str, BatchTransactionInput, Dict[str, Any]]],
+        network: Optional[Network] = None,
+    ) -> BatchSimulateResult:
+        """Simulate multiple Soroban transactions in a single batch request."""
+        txs = [
+            {"xdr": tx}
+            if isinstance(tx, str)
+            else (
+                tx.model_dump(by_alias=True, exclude_none=True)
+                if isinstance(tx, BatchTransactionInput)
+                else tx
+            )
+            for tx in transactions
+        ]
+        payload: Dict[str, Any] = {
+            "transactions": txs,
+            "network": (network or self.network).value,
+        }
+        data = await self._post("/api/v1/simulate/batch", payload)
+        return BatchSimulateResult.model_validate(data)
+
+    async def simulate_batch_dag(
+        self,
+        transactions: Sequence[Union[DependentTx, Dict[str, Any]]],
+        network: Optional[Network] = None,
+    ) -> DependentBatchResult:
+        """Simulate a dependency graph (DAG) of transactions in topological tiers."""
+        txs = [
+            tx.model_dump(by_alias=True, exclude_none=True)
+            if isinstance(tx, DependentTx)
+            else tx
+            for tx in transactions
+        ]
+        payload: Dict[str, Any] = {
+            "transactions": txs,
+            "network": (network or self.network).value,
+        }
+        data = await self._post("/api/v1/simulate/batch/dag", payload)
+        return DependentBatchResult.model_validate(data)
 
     async def health(self) -> Dict[str, Any]:
         """Return the service health status."""
@@ -176,6 +336,44 @@ class AsyncStellarFootprintClient:
             raise StellarFootprintError(f"HTTP request failed: {exc}") from exc
         resp.raise_for_status()
         return resp.json()  # type: ignore[no-any-return]
+
+    async def health_live(self) -> HealthStatus:
+        """Kubernetes liveness probe."""
+        data = await self._get("/api/v1/health/live", {})
+        return HealthStatus.model_validate(data)
+
+    async def health_ready(self) -> ReadinessStatus:
+        """Kubernetes readiness probe."""
+        data = await self._get("/api/v1/health/ready", {})
+        return ReadinessStatus.model_validate(data)
+
+    async def rpc_status(self) -> Dict[str, Any]:
+        """Get live RPC pool stats and circuit breaker state."""
+        return await self._get("/api/v1/rpc/status", {})
+
+    async def get_simulation_job(self, job_id: str) -> Dict[str, Any]:
+        """Inspect an async webhook simulation job by ID."""
+        return await self._get(f"/api/v1/simulate/jobs/{job_id}", {})
+
+    async def retry_simulation_job(self, job_id: str) -> Dict[str, Any]:
+        """Manually redeliver a dead-lettered webhook simulation job."""
+        return await self._post(f"/api/v1/simulate/jobs/{job_id}/retry", {})
+
+    async def invalidate_cache(self) -> Dict[str, Any]:
+        """Flush all cache entries."""
+        return await self._delete("/api/v1/cache")
+
+    async def invalidate_contract_cache(self, contract_id: str) -> Dict[str, Any]:
+        """Invalidate cache entries for a specific contract ID."""
+        return await self._delete(f"/api/v1/cache/contract/{contract_id}")
+
+    async def rpc_gateway(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """Send a JSON-RPC 2.0 request to the RPC gateway."""
+        return await self._post("/api/v1/rpc", payload)
+
+    async def openapi_spec(self) -> Dict[str, Any]:
+        """Fetch the raw OpenAPI specification as JSON."""
+        return await self._get("/api/v1/openapi.json", {})
 
     # ──────────────────────────────────────────────────────────────────────────
     # Internal helpers
@@ -201,6 +399,30 @@ class AsyncStellarFootprintClient:
             raise StellarFootprintError(f"HTTP request failed: {exc}") from exc
         return self._unwrap(resp)
 
+    async def _resolve_footprint_input(
+        self,
+        value: Union[FootprintInput, Dict[str, List[str]], str],
+        network: Optional[Network],
+    ) -> Dict[str, List[str]]:
+        if isinstance(value, FootprintInput):
+            return value.model_dump(by_alias=True)
+        if isinstance(value, dict):
+            return value
+        sim = await self.simulate(value, network=network)
+        if sim.footprint is None:
+            raise StellarFootprintError("Unable to extract footprint from transaction XDR")
+        return {
+            "readOnly": [e.xdr for e in sim.footprint.read_only],
+            "readWrite": [e.xdr for e in sim.footprint.read_write],
+        }
+
+    async def _delete(self, path: str) -> Any:
+        try:
+            resp = await self._client.delete(path)
+        except httpx.RequestError as exc:
+            raise StellarFootprintError(f"HTTP request failed: {exc}") from exc
+        return self._unwrap(resp)
+
     @staticmethod
     def _unwrap(resp: httpx.Response) -> Any:
         try:
@@ -218,7 +440,7 @@ class AsyncStellarFootprintClient:
             ) if isinstance(body, dict) else f"HTTP {resp.status_code}"
             raise ServiceError(error_msg, status_code=resp.status_code, body=body)
 
-        if isinstance(body, dict) and "data" in body:
+        if isinstance(body, dict) and "success" in body and "data" in body:
             if not body.get("success", True):
                 raise ServiceError(
                     body.get("error") or "Service returned success=false",

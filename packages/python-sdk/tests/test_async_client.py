@@ -12,7 +12,25 @@ import httpx
 
 from stellar_footprint import AsyncStellarFootprintClient, Network
 from stellar_footprint.exceptions import ServiceError, StellarFootprintError
-from stellar_footprint.models import SimulationResult, FeeEstimate, FootprintDiff
+from stellar_footprint.models import (
+    BatchSimulateResult,
+    ContractTtlResult,
+    DecodeBatchItem,
+    DecodeBatchResult,
+    DependentBatchResult,
+    DependentTx,
+    DryRunResult,
+    FeeEstimate,
+    FootprintDiff,
+    HealthStatus,
+    NetworkStatusResult,
+    ReadinessStatus,
+    RestoreResult,
+    SimulateHistoryResult,
+    SimulationResult,
+    SupportedNetworksResult,
+    ValidateResult,
+)
 
 
 BASE = "http://localhost:3000"
@@ -130,7 +148,10 @@ async def test_async_diff():
     )
 
     async with AsyncStellarFootprintClient(base_url=BASE) as client:
-        diff = await client.diff(xdr1="AAABBB", xdr2="CCCDDD")
+        diff = await client.diff(
+            before={"readOnly": [], "readWrite": []},
+            after={"readOnly": ["CCCC"], "readWrite": []},
+        )
 
     assert isinstance(diff, FootprintDiff)
     assert len(diff.added.read_only) == 1
@@ -148,3 +169,110 @@ async def test_async_api_key_forwarded():
     assert route.called
     request = route.calls[0].request
     assert request.headers.get("x-api-key") == "async-key"
+
+
+@respx.mock
+async def test_async_rest_endpoints_parity():
+    cid = "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
+    respx.post(f"{BASE}/api/v1/validate").mock(
+        return_value=httpx.Response(
+            200,
+            json={"success": True, "data": {"valid": True, "errors": [], "warnings": [], "network": "testnet"}},
+        )
+    )
+    respx.post(f"{BASE}/api/v1/restore").mock(
+        return_value=httpx.Response(
+            200, json={"success": True, "data": {"needsRestore": False}}
+        )
+    )
+    respx.post(f"{BASE}/api/v1/simulate/dry-run").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "dryRun": True,
+                "network": "testnet",
+                "sourceAccount": "GABC",
+                "sequence": "1",
+                "operationCount": 1,
+                "operations": [],
+            },
+        )
+    )
+    respx.get(f"{BASE}/api/v1/contract/{cid}/ttl").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "success": True,
+                "data": {
+                    "contractId": cid,
+                    "network": "testnet",
+                    "liveUntilLedger": 500000,
+                    "remainingLedgers": 1000,
+                    "estimatedExpirationDate": None,
+                    "currentLedger": 499000,
+                },
+            },
+        )
+    )
+    respx.post(f"{BASE}/api/v1/decode/batch").mock(
+        return_value=httpx.Response(
+            200, json={"success": True, "results": [{"success": True, "decoded": {}}]}
+        )
+    )
+    respx.get(f"{BASE}/api/v1/network/status").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "success": True,
+                "data": {"ledger": 10, "baseFee": "100", "networkPassphrase": "test", "rpcLatencyMs": 5},
+            },
+        )
+    )
+    respx.get(f"{BASE}/api/v1/simulate/supported-networks").mock(
+        return_value=httpx.Response(200, json={"success": True, "networks": ["testnet"]})
+    )
+    respx.get(f"{BASE}/api/v1/simulate/history").mock(
+        return_value=httpx.Response(
+            200, json={"page": 1, "limit": 20, "total": 0, "hasMore": False, "data": []}
+        )
+    )
+    respx.get(f"{BASE}/api/v1/health/live").mock(
+        return_value=httpx.Response(
+            200, json={"status": "ok", "uptime": 1.0, "version": "1.0.0", "timestamp": "2026-12-19T00:00:00Z"}
+        )
+    )
+    respx.get(f"{BASE}/api/v1/health/ready").mock(
+        return_value=httpx.Response(
+            200, json={"status": "ready", "checks": {}, "timestamp": "2026-12-19T00:00:00Z"}
+        )
+    )
+    respx.post(f"{BASE}/api/v1/simulate/batch").mock(
+        return_value=httpx.Response(200, json={"results": [{"index": 0, "success": True}]})
+    )
+    respx.post(f"{BASE}/api/v1/simulate/batch/dag").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "success": True,
+                "data": {
+                    "success": True,
+                    "results": [{"index": 0, "tier": 0, "success": True}],
+                    "executionTrace": [{"tier": 0, "indices": [0]}],
+                },
+            },
+        )
+    )
+
+    async with AsyncStellarFootprintClient(base_url=BASE) as client:
+        assert isinstance(await client.validate("AAAA"), ValidateResult)
+        assert isinstance(await client.restore("AAAA"), RestoreResult)
+        assert isinstance(await client.simulate_dry_run("AAAA"), DryRunResult)
+        assert isinstance(await client.get_contract_ttl(cid), ContractTtlResult)
+        assert isinstance(await client.decode_batch([DecodeBatchItem(xdr="AAAA")]), DecodeBatchResult)
+        assert isinstance(await client.network_status(), NetworkStatusResult)
+        assert isinstance(await client.supported_networks(), SupportedNetworksResult)
+        assert isinstance(await client.simulate_history(), SimulateHistoryResult)
+        assert isinstance(await client.health_live(), HealthStatus)
+        assert isinstance(await client.health_ready(), ReadinessStatus)
+        assert isinstance(await client.simulate_batch(["AAAA"]), BatchSimulateResult)
+        assert isinstance(await client.simulate_batch_dag([DependentTx(xdr="AAAA")]), DependentBatchResult)
