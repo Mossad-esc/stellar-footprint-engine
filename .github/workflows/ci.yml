@@ -44,10 +44,16 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Lint
-        run: pnpm run lint
+        run: pnpm run lint --max-warnings=0
+
+      - name: Format Check
+        run: pnpm run format:check
+
+      - name: Lint OpenAPI
+        run: pnpm run lint:openapi
 
       - name: Type-check
-        run: pnpm run typecheck
+        run: pnpm run typecheck && pnpm run typecheck:test
 
       - name: Test & Coverage
         run: pnpm run test:coverage
@@ -68,6 +74,39 @@ jobs:
             sleep 1
           done
           cd docs/bruno && npx --yes @usebruno/cli run --env local
+
+  ts-sdk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22.x
+
+      - name: Install TS SDK dependencies
+        working-directory: packages/sdk
+        run: pnpm install --no-frozen-lockfile
+
+      - name: Type-check TS SDK
+        working-directory: packages/sdk
+        run: pnpm run typecheck
+
+      - name: Test TS SDK
+        working-directory: packages/sdk
+        run: pnpm test
+
+      - name: Build TS SDK
+        working-directory: packages/sdk
+        run: pnpm run build
+
+      - name: Check package types (arethetypeswrong)
+        working-directory: packages/sdk
+        run: npx --yes @arethetypeswrong/cli --pack .
 
   helm:
     runs-on: ubuntu-latest
@@ -108,3 +147,39 @@ jobs:
 
       - name: Validate rendered manifests (ingress + Redis)
         run: /tmp/kubeconform -summary -ignore-missing-schemas /tmp/rendered-extras.yaml
+
+  python-sdk:
+    name: Python SDK (lint, typecheck, test, wheel)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python SDK with dev dependencies
+        run: pip install -e "packages/python-sdk[dev]" hatch
+
+      - name: Lint (ruff)
+        run: ruff check packages/python-sdk
+
+      - name: Type-check (mypy --strict)
+        run: mypy --strict packages/python-sdk/stellar_footprint
+
+      - name: Test (pytest)
+        run: pytest packages/python-sdk --tb=short -q
+
+      - name: Build wheel and verify py.typed
+        working-directory: packages/python-sdk
+        run: |
+          hatch build -t wheel
+          python -c '
+          import glob, zipfile
+          wheels = glob.glob("dist/*.whl")
+          assert wheels, "No wheel built"
+          with zipfile.ZipFile(wheels[0]) as zf:
+              names = zf.namelist()
+              assert "stellar_footprint/py.typed" in names, f"py.typed missing from {names}"
+          '

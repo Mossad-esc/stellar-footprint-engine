@@ -1,436 +1,328 @@
-import { EventEmitter } from "events";
 import * as fs from "fs";
 import * as http from "http";
-import * as https from "https";
-import { AddressInfo } from "net";
+import * as os from "os";
 import * as path from "path";
 
-import * as StellarSdk from "@stellar/stellar-sdk";
-import express from "express";
+import { createProgram, parseBatchFile } from "../index";
 
-import routes from "../../api/routes";
-import { clearRpcPool } from "../../config/stellar";
-import { errorHandler } from "../../middleware/errorHandler";
-import {
-  contractDataKey,
-  footprintTransaction,
-} from "../../tests/fixtures/footprints";
-import {
-  startMockRpcServer,
-  type MockRpcServerInstance,
-} from "../../tests/mocks/rpcServer";
-import {
-  createProgram,
-  getCliVersion,
-  handleCost,
-  handleDecode,
-  handleDiff,
-  handleSimulate,
-  request,
-} from "../index";
+interface RecordedRequest {
+  method: string;
+  url: string;
+  headers: http.IncomingHttpHeaders;
+  body: unknown;
+}
+
+function startMockServer(
+  handler: (
+    req: RecordedRequest,
+    res: http.ServerResponse,
+  ) => void,
+): Promise<{
+  baseUrl: string;
+  requests: RecordedRequest[];
+  close: () => Promise<void>;
+}> {
+  const requests: RecordedRequest[] = [];
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => {
+      const raw = Buffer.concat(chunks).toString("utf8");
+      let body: unknown = undefined;
+      if (raw) {
+        try {
+          body = JSON.parse(raw);
+        } catch {
+          body = raw;
+        }
+      }
+      const recorded: RecordedRequest = {
+        method: req.method ?? "GET",
+        url: req.url ?? "/",
+        headers: req.headers,
+        body,
+      };
+      requests.push(recorded);
+      handler(recorded, res);
+    });
+  });
+
+  return new Promise((resolve) => {
+    server.listen(0, "127.0.0.1", () => {
+      const addr = server.address() as { port: number };
+      resolve({
+        baseUrl: `http://127.0.0.1:${addr.port}`,
+        requests,
+        close: () =>
+          new Promise((resClose) => {
+            server.close(() => resClose());
+          }),
+      });
+    });
+  });
+}
 
 describe("sfe CLI", () => {
-  describe("getCliVersion", () => {
-    it("reads version dynamically from package.json", () => {
-      const pkg = JSON.parse(
-        fs.readFileSync(
-          path.resolve(__dirname, "../../../package.json"),
-          "utf8",
-        ),
-      ) as { version: string };
-      expect(getCliVersion()).toBe(pkg.version);
-      expect(createProgram().version()).toBe(pkg.version);
+  let logSpy: jest.SpyInstance;
+  let errorSpy: jest.SpyInstance;
+  let exitSpy: jest.SpyInstance;
+
+  beforeEach(() => {
+    logSpy = jest.spyOn(console, "log").mockImplementation(() => {});
+    errorSpy = jest.spyOn(console, "error").mockImplementation(() => {});
+    exitSpy = jest.spyOn(process, "exit").mockImplementation((code) => {
+      throw new Error(`EXIT:${code}`);
     });
   });
 
-  describe("request() HTTP client", () => {
-    afterEach(() => {
-      jest.restoreAllMocks();
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it("sfe validate sends POST /api/v1/validate with network and api-key", async () => {
+    const srv = await startMockServer((_req, res) => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ success: true, data: { valid: true, network: "mainnet" } }));
     });
 
-    function mockTransportRequest(
-      transport: typeof http | typeof https,
-      statusCode: number,
-      body: string,
-    ) {
-      return jest.spyOn(transport, "request").mockImplementation(((
-        _opts: unknown,
-        cb?: (res: http.IncomingMessage) => void,
-      ) => {
-        const req = new EventEmitter() as unknown as http.ClientRequest;
-        req.write = jest.fn().mockReturnValue(true);
-        req.setTimeout = jest.fn().mockReturnValue(req);
-        req.destroy = jest.fn().mockImplementation((err?: Error) => {
-          if (err) req.emit("error", err);
-          return req;
-        });
-        req.end = jest.fn().mockImplementation(() => {
-          const res = new EventEmitter() as unknown as http.IncomingMessage;
-          res.statusCode = statusCode;
-          cb?.(res);
-          res.emit("data", Buffer.from(body));
-          res.emit("end");
-          return req;
-        });
-        return req;
-      }) as unknown as typeof http.request);
+    try {
+      await createProgram().parseAsync([
+        "node",
+        "sfe",
+        "validate",
+        "AAAA",
+        "--network",
+        "mainnet",
+        "--url",
+        srv.baseUrl,
+        "--api-key",
+        "k123",
+        "--json",
+      ]);
+
+      expect(srv.requests).toHaveLength(1);
+      expect(srv.requests[0].method).toBe("POST");
+      expect(srv.requests[0].url).toBe("/api/v1/validate");
+      expect(srv.requests[0].headers["x-api-key"]).toBe("k123");
+      expect(srv.requests[0].body).toEqual({ xdr: "AAAA", network: "mainnet" });
+      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('"valid": true'));
+    } finally {
+      await srv.close();
     }
-
-    it("defaults http://example.com to port 80 with single-slash path", async () => {
-      const spy = mockTransportRequest(
-        http,
-        200,
-        JSON.stringify({ ok: true }),
-      );
-
-      const res = await request<{ ok: boolean }>({
-        method: "GET",
-        path: "/api/v1/health",
-        baseUrl: "http://example.com",
-      });
-
-      expect(res).toEqual({ ok: true });
-      expect(spy).toHaveBeenCalledTimes(1);
-      const callOpts = spy.mock.calls[0][0] as http.RequestOptions;
-      expect(callOpts.hostname).toBe("example.com");
-      expect(callOpts.port).toBe(80);
-      expect(callOpts.path).toBe("/api/v1/health");
-    });
-
-    it("avoids double-slash paths when baseUrl has a trailing slash", async () => {
-      const spy = mockTransportRequest(
-        http,
-        200,
-        JSON.stringify({ ok: true }),
-      );
-
-      await request({
-        method: "POST",
-        path: "/api/v1/simulate",
-        baseUrl: "http://example.com/",
-        body: { xdr: "abc" },
-        apiKey: "secret-key",
-      });
-
-      const callOpts = spy.mock.calls[0][0] as http.RequestOptions;
-      expect(callOpts.port).toBe(80);
-      expect(callOpts.path).toBe("/api/v1/simulate");
-      expect(
-        (callOpts.headers as Record<string, string>)["x-api-key"],
-      ).toBe("secret-key");
-    });
-
-    it("defaults https://example.com to port 443", async () => {
-      const spy = mockTransportRequest(
-        https,
-        200,
-        JSON.stringify({ ok: true }),
-      );
-
-      await request({
-        method: "GET",
-        path: "/api/v1/health",
-        baseUrl: "https://example.com",
-      });
-
-      const callOpts = spy.mock.calls[0][0] as https.RequestOptions;
-      expect(callOpts.hostname).toBe("example.com");
-      expect(callOpts.port).toBe(443);
-      expect(callOpts.path).toBe("/api/v1/health");
-    });
-
-    it("rejects on HTTP 4xx/5xx status codes with error detail", async () => {
-      mockTransportRequest(
-        http,
-        400,
-        JSON.stringify({ error: "Invalid XDR" }),
-      );
-
-      await expect(
-        request({
-          method: "GET",
-          path: "/api/v1/decode?xdr=bad",
-          baseUrl: "http://example.com",
-        }),
-      ).rejects.toThrow("HTTP 400: Invalid XDR");
-    });
-
-    it("rejects on non-JSON responses", async () => {
-      mockTransportRequest(http, 502, "Bad Gateway");
-
-      await expect(
-        request({
-          method: "GET",
-          path: "/api/v1/health",
-          baseUrl: "http://example.com",
-        }),
-      ).rejects.toThrow("Non-JSON response (502): Bad Gateway");
-    });
-
-    it("rejects when a request times out and exits non-zero in CLI", async () => {
-      const slowServer = http.createServer((_req, _res) => {
-        // Intentionally never respond to trigger client timeout
-      });
-      await new Promise<void>((resolve) => slowServer.listen(0, resolve));
-      const { port } = slowServer.address() as AddressInfo;
-
-      try {
-        await expect(
-          request({
-            method: "GET",
-            path: "/api/v1/health",
-            baseUrl: `http://127.0.0.1:${port}`,
-            timeoutMs: 50,
-          }),
-        ).rejects.toThrow(/timed out/i);
-      } finally {
-        await new Promise<void>((resolve) => slowServer.close(() => resolve()));
-      }
-    });
   });
 
-  describe("integration against Express app", () => {
-    let rpc: MockRpcServerInstance;
-    let server: http.Server;
-    let baseUrl: string;
-    const previousUrl = process.env.TESTNET_RPC_URL;
-    const previousAllowHttp = process.env.ALLOW_HTTP;
-
-    let tx1Xdr: string;
-    let tx2Xdr: string;
-    let ledgerKeyXdr: string;
-
-    beforeAll(async () => {
-      rpc = await startMockRpcServer();
-      process.env.TESTNET_RPC_URL = rpc.url;
-      process.env.ALLOW_HTTP = "true";
-      clearRpcPool();
-
-      const key1 = contractDataKey(1);
-      const key2 = contractDataKey(2);
-      const key3 = contractDataKey(3);
-      ledgerKeyXdr = key1.toXDR("base64");
-
-      const data1 = new StellarSdk.SorobanDataBuilder()
-        .setReadOnly([key1])
-        .setReadWrite([key2]);
-      const data2 = new StellarSdk.SorobanDataBuilder()
-        .setReadOnly([key1])
-        .setReadWrite([key3]);
-
-      tx1Xdr = footprintTransaction(1, data1).toXDR();
-      tx2Xdr = footprintTransaction(1, data2).toXDR();
-
-      const app = express();
-      app.use(express.json());
-      app.use("/api/v1", routes);
-      app.use(errorHandler);
-
-      server = app.listen(0);
-      await new Promise<void>((resolve) => {
-        server.once("listening", resolve);
-      });
-      const { port } = server.address() as AddressInfo;
-      baseUrl = `http://127.0.0.1:${port}`;
+  it("sfe simulate --dry-run sends POST /api/v1/simulate/dry-run", async () => {
+    const srv = await startMockServer((_req, res) => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ success: true, type: "TransactionEnvelope" }));
     });
 
-    afterAll(async () => {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-      await rpc.stop();
-      if (previousUrl === undefined) delete process.env.TESTNET_RPC_URL;
-      else process.env.TESTNET_RPC_URL = previousUrl;
-      if (previousAllowHttp === undefined) delete process.env.ALLOW_HTTP;
-      else process.env.ALLOW_HTTP = previousAllowHttp;
-      clearRpcPool();
-    });
-
-    afterEach(() => {
-      jest.restoreAllMocks();
-    });
-
-    it("sfe simulate succeeds in table and --json modes", async () => {
-      const data = new StellarSdk.SorobanDataBuilder()
-        .setReadOnly([contractDataKey(1)])
-        .setReadWrite([contractDataKey(2)]);
-      rpc.configure({ transactionData: data.build().toXDR("base64") });
-
-      const logSpy = jest.spyOn(console, "log").mockImplementation(() => {});
-
-      await handleSimulate(tx1Xdr, {
-        network: "testnet",
-        json: false,
-        baseUrl,
-      });
-      const tableOut = logSpy.mock.calls.map((c) => String(c[0])).join("\n");
-      expect(tableOut).toContain("Simulate");
-      expect(tableOut).toContain("Footprint");
-      expect(tableOut).toContain("Resource Cost");
-
-      logSpy.mockClear();
+    try {
       await createProgram().parseAsync([
         "node",
         "sfe",
-        "--base-url",
-        baseUrl,
         "simulate",
-        tx1Xdr,
+        "AAAA",
+        "--dry-run",
+        "--url",
+        srv.baseUrl,
         "--json",
       ]);
-      const jsonOut = JSON.parse(String(logSpy.mock.calls[0][0])) as {
-        success: boolean;
-        footprint: unknown;
-        cost: { cpuInsns: string; memBytes: string };
-      };
-      expect(jsonOut.success).toBe(true);
-      expect(jsonOut.footprint).toBeDefined();
-      expect(jsonOut.cost.cpuInsns).toBeDefined();
+
+      expect(srv.requests[0].method).toBe("POST");
+      expect(srv.requests[0].url).toBe("/api/v1/simulate/dry-run");
+      expect(srv.requests[0].body).toEqual({ xdr: "AAAA", network: "testnet" });
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it("sfe restore sends POST /api/v1/restore", async () => {
+    const srv = await startMockServer((_req, res) => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ success: true, data: { restoreRequired: false } }));
     });
 
-    it("sfe decode succeeds with default type=transaction and --json", async () => {
-      const logSpy = jest.spyOn(console, "log").mockImplementation(() => {});
-
+    try {
       await createProgram().parseAsync([
         "node",
         "sfe",
-        "--base-url",
-        baseUrl,
-        "decode",
-        tx1Xdr,
+        "restore",
+        "AAAA",
+        "--url",
+        srv.baseUrl,
+        "--json",
       ]);
-      const decodedOut = JSON.parse(String(logSpy.mock.calls[0][0])) as Record<
-        string,
-        unknown
-      >;
-      expect(decodedOut).toBeDefined();
 
-      logSpy.mockClear();
-      await handleDecode(ledgerKeyXdr, {
-        type: "ledger_key",
-        json: true,
-        baseUrl,
-      });
-      const jsonOut = JSON.parse(String(logSpy.mock.calls[0][0])) as {
-        success: boolean;
-        type: string;
-        decoded: unknown;
-      };
-      expect(jsonOut.success).toBe(true);
-      expect(jsonOut.type).toBe("ledger_key");
-      expect(jsonOut.decoded).toBeDefined();
+      expect(srv.requests[0].method).toBe("POST");
+      expect(srv.requests[0].url).toBe("/api/v1/restore");
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it("sfe batch reads XDR list and DAG JSON, and streams SSE", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "sfe-cli-"));
+    const xdrFile = path.join(tmpDir, "txs.txt");
+    const dagFile = path.join(tmpDir, "dag.json");
+    fs.writeFileSync(xdrFile, "# comment\nXDR1\n\nXDR2\n", "utf8");
+    fs.writeFileSync(
+      dagFile,
+      JSON.stringify({
+        transactions: [
+          { id: "a", xdr: "XDR1" },
+          { id: "b", xdr: "XDR2", dependsOn: ["a"] },
+        ],
+      }),
+      "utf8",
+    );
+
+    expect(parseBatchFile(xdrFile)).toEqual(["XDR1", "XDR2"]);
+
+    const srv = await startMockServer((req, res) => {
+      if (req.url.startsWith("/api/v1/simulate/batch/stream")) {
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        res.write(`event: progress\ndata: ${JSON.stringify({ index: 0, total: 2, status: "simulating" })}\n\n`);
+        res.write(`event: result\ndata: ${JSON.stringify({ index: 0, success: true })}\n\n`);
+        res.write(`event: complete\ndata: ${JSON.stringify({ total: 2 })}\n\n`);
+        res.end();
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ success: true, data: { results: [{ success: true }] } }));
     });
 
-    it("sfe cost succeeds in table and --json modes", async () => {
-      const data = new StellarSdk.SorobanDataBuilder()
-        .setReadOnly([contractDataKey(1)])
-        .setReadWrite([contractDataKey(2)]);
-      rpc.configure({ transactionData: data.build().toXDR("base64") });
-
-      const logSpy = jest.spyOn(console, "log").mockImplementation(() => {});
-
-      await handleCost(tx1Xdr, {
+    try {
+      await createProgram().parseAsync([
+        "node",
+        "sfe",
+        "batch",
+        xdrFile,
+        "--url",
+        srv.baseUrl,
+        "--json",
+      ]);
+      expect(srv.requests[0].url).toBe("/api/v1/simulate/batch");
+      expect(srv.requests[0].body).toEqual({
+        transactions: [{ xdr: "XDR1" }, { xdr: "XDR2" }],
         network: "testnet",
-        json: false,
-        baseUrl,
       });
-      const tableOut = logSpy.mock.calls.map((c) => String(c[0])).join("\n");
-      expect(tableOut).toContain("Fee Summary");
-      expect(tableOut).toContain("Inclusion fee");
-      expect(tableOut).toContain("CPU fee");
-      expect(tableOut).toContain("Memory fee");
 
-      logSpy.mockClear();
       await createProgram().parseAsync([
         "node",
         "sfe",
-        "--base-url",
-        baseUrl,
-        "cost",
-        tx1Xdr,
+        "batch",
+        dagFile,
+        "--dag",
+        "--url",
+        srv.baseUrl,
         "--json",
       ]);
-      const jsonOut = JSON.parse(String(logSpy.mock.calls[0][0])) as {
-        simulate: { success: boolean };
-        cost: {
-          inclusionFee: string;
-          totalStroops: string;
-          totalXlm: string;
-          breakdown: {
-            cpuFee: string;
-            memoryFee: string;
-            readFee: string;
-            overheadFee: string;
-          };
-        };
-      };
-      expect(jsonOut.simulate.success).toBe(true);
-      expect(jsonOut.cost.inclusionFee).toBeDefined();
-      expect(jsonOut.cost.totalStroops).toBeDefined();
-      expect(jsonOut.cost.totalXlm).toBeDefined();
-      expect(jsonOut.cost.breakdown.cpuFee).toBeDefined();
-    });
+      expect(srv.requests[1].url).toBe("/api/v1/simulate/batch/dag");
 
-    it("sfe diff succeeds in table and --json modes", async () => {
-      const data = new StellarSdk.SorobanDataBuilder()
-        .setReadOnly([contractDataKey(1)])
-        .setReadWrite([contractDataKey(2)]);
-      rpc.configure({ transactionData: data.build().toXDR("base64") });
-
-      const logSpy = jest.spyOn(console, "log").mockImplementation(() => {});
-
-      await handleDiff(tx1Xdr, tx2Xdr, {
-        network: "testnet",
-        json: false,
-        baseUrl,
-      });
-      const tableOut = logSpy.mock.calls.map((c) => String(c[0])).join("\n");
-      expect(tableOut).toContain("Footprint Diff");
-      expect(tableOut).toContain("Added entries");
-      expect(tableOut).toContain("Removed entries");
-      expect(tableOut).toContain("Unchanged entries");
-
-      logSpy.mockClear();
       await createProgram().parseAsync([
         "node",
         "sfe",
-        "--base-url",
-        baseUrl,
-        "diff",
-        tx1Xdr,
-        tx2Xdr,
+        "batch",
+        xdrFile,
+        "--stream",
+        "--url",
+        srv.baseUrl,
         "--json",
       ]);
-      const jsonOut = JSON.parse(String(logSpy.mock.calls[0][0])) as {
-        success: boolean;
-        data: {
-          added: { readOnly: string[]; readWrite: string[] };
-          removed: { readOnly: string[]; readWrite: string[] };
-          unchanged: { readOnly: string[]; readWrite: string[] };
-        };
-      };
-      expect(jsonOut.success).toBe(true);
-      expect(jsonOut.data.added).toBeDefined();
-      expect(jsonOut.data.removed).toBeDefined();
-      expect(jsonOut.data.unchanged).toBeDefined();
+      expect(srv.requests[2].method).toBe("GET");
+      expect(srv.requests[2].url).toContain("/api/v1/simulate/batch/stream?");
+      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('"event":"complete"'));
+    } finally {
+      await srv.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("sfe ttl, status, health, and cache flush hit expected endpoints", async () => {
+    const srv = await startMockServer((_req, res) => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ success: true, status: "healthy", data: { ok: true } }));
     });
 
-    it("exits non-zero when API returns an error status", async () => {
-      const errSpy = jest.spyOn(console, "error").mockImplementation(() => {});
-      const exitSpy = jest
-        .spyOn(process, "exit")
-        .mockImplementation((() => {
-          throw new Error("process.exit");
-        }) as never);
+    try {
+      await createProgram().parseAsync([
+        "node",
+        "sfe",
+        "ttl",
+        "C123",
+        "--network",
+        "futurenet",
+        "--url",
+        srv.baseUrl,
+        "--json",
+      ]);
+      expect(srv.requests[0].url).toBe("/api/v1/contract/C123/ttl?network=futurenet");
 
+      await createProgram().parseAsync([
+        "node",
+        "sfe",
+        "status",
+        "--network",
+        "all",
+        "--url",
+        srv.baseUrl,
+        "--json",
+      ]);
+      expect(srv.requests[1].url).toBe("/api/v1/network/status?network=all");
+
+      await createProgram().parseAsync([
+        "node",
+        "sfe",
+        "health",
+        "--url",
+        srv.baseUrl,
+        "--json",
+      ]);
+      expect(srv.requests[2].url).toBe("/api/v1/health/ready");
+
+      await createProgram().parseAsync([
+        "node",
+        "sfe",
+        "cache",
+        "flush",
+        "--contract",
+        "C123",
+        "--admin-key",
+        "adm-secret",
+        "--url",
+        srv.baseUrl,
+        "--json",
+      ]);
+      expect(srv.requests[3].method).toBe("DELETE");
+      expect(srv.requests[3].url).toBe("/api/v1/cache/contract/C123");
+      expect(srv.requests[3].headers["x-admin-key"]).toBe("adm-secret");
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it("exits non-zero on API errors", async () => {
+    const srv = await startMockServer((_req, res) => {
+      res.writeHead(503, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ success: false, error: "Service unavailable" }));
+    });
+
+    try {
       await expect(
-        handleDecode("invalid-xdr", {
-          type: "transaction",
-          json: false,
-          baseUrl,
-        }),
-      ).rejects.toThrow("process.exit");
+        createProgram().parseAsync([
+          "node",
+          "sfe",
+          "health",
+          "--url",
+          srv.baseUrl,
+          "--json",
+        ]),
+      ).rejects.toThrow("EXIT:1");
 
       expect(exitSpy).toHaveBeenCalledWith(1);
-      expect(errSpy).toHaveBeenCalled();
-    });
+    } finally {
+      await srv.close();
+    }
   });
 });
