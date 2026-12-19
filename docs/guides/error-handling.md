@@ -2,6 +2,9 @@
 
 This guide documents all error types, HTTP status codes, and error response shapes returned by the Stellar Footprint Service API. Use it to build robust retry and error-handling logic in your client.
 
+> 💡 **Encountering cryptic Soroban Host Errors?**  
+> For plain-English explanations, root-cause analyses, concrete remediation steps, and code snippets for errors like `HostError: Error(Storage, MissingValue)` or `HostError: Error(Budget, ExceededLimit)`, see the [Soroban Simulation Error Troubleshooting Handbook & FAQ](./error-troubleshooting-handbook.md).
+
 ## Response Envelope
 
 All API responses — success and error — use the same top-level envelope:
@@ -79,7 +82,15 @@ Content-Type: application/json
 
 ### 401 Unauthorized
 
-The service does not currently issue `401` responses. Authentication is not required for any public endpoint. If you receive a `401`, it is being emitted by an upstream proxy or API gateway.
+Returned when API key authentication is enabled (`API_KEYS` or `API_KEYS_CONFIG` is configured) and the `x-api-key` header (or `Authorization: Bearer <key>` if enabled) is missing or invalid, or when an endpoint requires admin/HMAC authentication (`ADMIN_API_KEY` or `WEBHOOK_VERIFY_SECRET`) and the credentials or signature headers are missing, invalid, or expired.
+
+**Example**
+
+```json
+{
+  "error": "Unauthorized: missing or invalid API key"
+}
+```
 
 ---
 
@@ -115,6 +126,8 @@ The request was well-formed and passed validation, but processing failed. The XD
 ```
 
 When you receive this error from `/simulate`, call `POST /api/v1/restore` with the same XDR to obtain a restoration transaction. Submit and confirm that transaction on-chain, then retry `/simulate`.
+
+For a complete walkthrough of TTLs, rent, and `LEDGER_ENTRY_RESTORATION_REQUIRED` recovery, see the [Soroban State Archival & Restoration Lifecycle Guide](./state-archival-and-restoration.md).
 
 ---
 
@@ -238,5 +251,6 @@ The `error` field in the response body will contain the translated message.
 
 ## Related
 
+- [Soroban Simulation Error Troubleshooting Handbook & FAQ](./error-troubleshooting-handbook.md)
 - [Rate Limiting Strategy — ADR 003](../adr/003-rate-limiting.md)
 - [OpenAPI Specification](../../openapi.yaml)

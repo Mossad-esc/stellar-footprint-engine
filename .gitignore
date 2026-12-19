@@ -5,6 +5,10 @@
 *.swp
 *.swo
 *.orig
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
 
 # OS
 .DS_Store
@@ -18,38 +22,36 @@ Thumbs.db
 *.wasm
 !apps/contracts/factory/wasm/crowdfund.wasm
 
-# Kiro (local settings only, specs are tracked)
-.kiro/settings/
-.kiro/hooks/
+# Kiro (local settings, specs are tracked)
+.kiro/
 .claude/
 .cursor/
 .code/
 
-# Test artifacts
+# Test snapshots / artifacts
 apps/contracts/*/test_snapshots/
-**/__snapshots__/
-*.snap
 proptest-regressions/
-**/__snapshots__/
-*.snap
 
-# Jest snapshots
-__snapshots__/
-*.snap
+# Issue #296–#299 housekeeping: local test-snapshot scratch dirs
+testsnapshot/
+test_snapshots/
+*.test-snapshot
 
 # JS / Node
 node_modules/
 coverage/
+.nyc_output/
 dist/
 build/
 .next/
 .cache/
 *.tsbuildinfo
 
-# Test snapshots
-src/**/*.snap
-**/*.snap
-
+# Local tooling artifacts
+.vscode/
+*.har
+.eslintcache
+.pnpm-store/
 package-lock.json
 
 # Logs
@@ -57,11 +59,14 @@ package-lock.json
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+pnpm-debug.log*
 
 # Env
 .env
 .env.*
 !.env.example
+.env.local
+.env.*.local
 
 # Misc
 *.bak
@@ -71,3 +76,11 @@ yarn-error.log*
 nginx/certs/*.pem
 nginx/certs/*.crt
 nginx/certs/*.key
+
+# Misc PR/planning docs at root (don't track these)
+PR_DESCRIPTION.md
+PR_MESSAGES.md
+PR_SUMMARY.md
+PLAN.md
+GRAFANA_DASHBOARD_COMPLETE.md
+IMPLEMENTATION_INDEX.md

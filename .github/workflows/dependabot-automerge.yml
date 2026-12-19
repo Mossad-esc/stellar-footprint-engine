@@ -1,6 +1,8 @@
 name: Dependabot Auto-merge
 
-on: pull_request
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
 
 permissions:
   contents: write
@@ -8,6 +10,7 @@ permissions:
 
 jobs:
   automerge:
+    name: Auto-merge Dependabot PR
     runs-on: ubuntu-latest
     if: github.actor == 'dependabot[bot]'
     steps:
@@ -17,9 +20,25 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Enable auto-merge for patch updates
-        if: steps.metadata.outputs.update-type == 'version-update:semver-patch'
-        run: gh pr merge --auto --squash "$PR_URL"
+      - name: Approve and auto-merge devDependencies patch/minor updates
+        if: |
+          steps.metadata.outputs.dependency-type == 'direct:development' &&
+          (steps.metadata.outputs.update-type == 'version-update:semver-patch' ||
+           steps.metadata.outputs.update-type == 'version-update:semver-minor')
+        run: |
+          gh pr review --approve "$PR_URL"
+          gh pr merge --auto --squash "$PR_URL"
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Require manual approval for major or production updates
+        if: |
+          steps.metadata.outputs.dependency-type != 'direct:development' ||
+          steps.metadata.outputs.update-type == 'version-update:semver-major'
+        run: |
+          echo "Manual maintainer approval required for dependency-type=${{ steps.metadata.outputs.dependency-type }}, update-type=${{ steps.metadata.outputs.update-type }}."
+          gh pr comment "$PR_URL" --body "Manual maintainer approval is required for \`${{ steps.metadata.outputs.update-type }}\` on \`${{ steps.metadata.outputs.dependency-type }}\`."
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
