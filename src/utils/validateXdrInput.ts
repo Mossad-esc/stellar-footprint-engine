@@ -9,6 +9,16 @@ export interface XdrValidationResult {
 const STRICT_BASE64_RE =
   /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 const MAX_XDR_BYTES = 100 * 1024;
+// Base64 overhead: every 3 raw bytes become 4 base64 chars, plus up to 2
+// padding chars. The safe upper bound on the encoded string length is:
+//   ceil(MAX_XDR_BYTES * 4 / 3) + 4   (rounded up to the next multiple of 4)
+const MAX_BASE64_LENGTH = Math.ceil((MAX_XDR_BYTES * 4) / 3) + 4;
+
+export function validateXdrInput(
+  xdr: unknown,
+  options: ValidateXdrOptions = {},
+): XdrValidationResult {
+  const { checkEnvelopeVersion = true } = options;
 
 /** Maximum allowed recursion depth when decoding nested ScVal / LedgerKey structures. */
 export const MAX_XDR_DEPTH = 32;
@@ -105,7 +115,11 @@ function isV0Envelope(xdr: string): boolean {
 
 export function validateXdrInput(xdr: unknown): XdrValidationResult {
   if (!xdr || typeof xdr !== "string") {
-    return { valid: false, error: "Missing required field: xdr" };
+    return {
+      valid: false,
+      error: "Missing required field: xdr",
+      code: ErrorCode.MISSING_XDR,
+    };
   }
   if (xdr.length > MAX_XDR_BYTES) {
     return { valid: false, error: "XDR too large: maximum 100kb" };
