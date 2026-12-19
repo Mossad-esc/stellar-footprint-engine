@@ -1,21 +1,28 @@
-type State = "closed" | "open" | "half-open";
+import { metrics, type CircuitBreakerState } from "../middleware/metrics";
 
-interface CircuitBreakerOptions {
+type State = CircuitBreakerState;
+
+export interface CircuitBreakerOptions {
   failureThreshold?: number;
   recoveryTimeMs?: number;
+  network?: string;
 }
 
 export class CircuitBreaker {
   private state: State = "closed";
   private failures = 0;
   private openedAt: number | null = null;
+  private halfOpenInFlight = false;
 
   private readonly failureThreshold: number;
   private readonly recoveryTimeMs: number;
+  private readonly network: string;
 
   constructor(options: CircuitBreakerOptions = {}) {
     this.failureThreshold = options.failureThreshold ?? 5;
     this.recoveryTimeMs = options.recoveryTimeMs ?? 30_000;
+    this.network = options.network ?? "default";
+    metrics.recordCircuitBreakerState(this.network, this.state);
   }
 
   getState(): { state: State; failures: number; retryAfter?: number } {
@@ -32,46 +39,54 @@ export class CircuitBreaker {
     return { state: this.state, failures: this.failures };
   }
 
-  async call<T>(fn: () => Promise<T>): Promise<T> {
+  async call<T>(fn: () => Promise<T>, network?: string): Promise<T> {
+    const net = network ?? this.network;
+
     if (this.state === "open") {
       if (Date.now() - (this.openedAt ?? 0) >= this.recoveryTimeMs) {
-        this.state = "half-open";
+        this.setState("half-open", net);
       } else {
-        const retryAfter = Math.ceil(
-          ((this.openedAt ?? 0) + this.recoveryTimeMs - Date.now()) / 1000,
-        );
-        const err = new Error("Circuit breaker is open") as Error & {
-          circuitOpen: true;
-          retryAfter: number;
-        };
-        err.circuitOpen = true;
-        err.retryAfter = Math.max(1, retryAfter);
-        throw err;
+        throw this.createCircuitOpenError();
       }
+    } else if (this.state === "half-open") {
+      if (this.halfOpenInFlight) {
+        throw this.createCircuitOpenError();
+      }
+      this.halfOpenInFlight = true;
+      isHalfOpenProbe = true;
     }
 
     try {
       const result = await fn();
-      this.onSuccess();
+      this.onSuccess(net);
       return result;
     } catch (err) {
       if ((err as { circuitOpen?: boolean }).circuitOpen) throw err;
-      this.onFailure();
+      this.onFailure(net);
       throw err;
+    } finally {
+      if (isHalfOpenProbe) {
+        this.halfOpenInFlight = false;
+      }
     }
   }
 
-  private onSuccess(): void {
-    this.failures = 0;
-    this.openedAt = null;
-    this.state = "closed";
+  private setState(nextState: State, network: string): void {
+    this.state = nextState;
+    metrics.recordCircuitBreakerState(network, nextState);
   }
 
-  private onFailure(): void {
+  private onSuccess(network: string): void {
+    this.failures = 0;
+    this.openedAt = null;
+    this.setState("closed", network);
+  }
+
+  private onFailure(network: string): void {
     this.failures += 1;
     if (this.state === "half-open" || this.failures >= this.failureThreshold) {
-      this.state = "open";
       this.openedAt = Date.now();
+      this.setState("open", network);
     }
   }
 }
@@ -88,12 +103,14 @@ const parsedRecoveryTimeMs = parseInt(
   10,
 );
 
-const rpcFailureThreshold = Number.isFinite(parsedFailureThreshold)
-  ? parsedFailureThreshold
-  : DEFAULT_FAILURE_THRESHOLD;
-const rpcRecoveryTimeMs = Number.isFinite(parsedRecoveryTimeMs)
-  ? parsedRecoveryTimeMs
-  : DEFAULT_RECOVERY_TIME_MS;
+const rpcFailureThreshold =
+  Number.isFinite(parsedFailureThreshold) && parsedFailureThreshold > 0
+    ? parsedFailureThreshold
+    : DEFAULT_FAILURE_THRESHOLD;
+const rpcRecoveryTimeMs =
+  Number.isFinite(parsedRecoveryTimeMs) && parsedRecoveryTimeMs > 0
+    ? parsedRecoveryTimeMs
+    : DEFAULT_RECOVERY_TIME_MS;
 
 type CircuitState = ReturnType<CircuitBreaker["getState"]>;
 
