@@ -359,6 +359,8 @@ const defaultJsonParser = express.json({ limit: DEFAULT_BODY_LIMIT });
 
 const BATCH_ROUTE_PATTERN = /^\/api\/v1\/(simulate\/batch|batch)(\/|$)/i;
 
+app.use(contentTypeMiddleware);
+
 app.use((req, res, next) => {
   if (BATCH_ROUTE_PATTERN.test(req.path)) {
     batchJsonParser(req, res, next);
@@ -373,7 +375,6 @@ app.use(requestLogger);
 app.use(metricsMiddleware);
 app.use(timeoutMiddleware);
 app.use(bruteForceMiddleware);
-app.use(contentTypeMiddleware);
 app.use(httpCacheMiddleware);
 
 // Interactive API Playground (Scalar UI) & Swagger UI — development only
@@ -561,6 +562,14 @@ if (require.main === module) {
       process.exit(1);
     }, 10_000);
     forceExitTimer.unref();
+
+    // Close live WebSocket connections before the HTTP server stops
+    // listening (#299), so in-flight simulations are aborted promptly.
+    try {
+      teardownWs();
+    } catch (wsErr) {
+      logger.error({ err: wsErr }, "Error closing WebSocket gateway");
+    }
 
     server.close(async (err) => {
       clearTimeout(forceExitTimer);
