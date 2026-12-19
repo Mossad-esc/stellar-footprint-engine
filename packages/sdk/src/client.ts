@@ -120,6 +120,7 @@ export class StellarFootprintClient {
   private readonly locale?: string;
   private readonly defaultHeaders: Record<string, string>;
   private readonly fetchImpl: typeof globalThis.fetch;
+  private readonly etagCache?: Map<string, { etag: string; data: unknown }>;
 
   constructor(config: StellarFootprintClientConfig = {}) {
     this.baseURL = normalizeBaseUrl(config.baseURL ?? DEFAULT_BASE_URL);
@@ -135,6 +136,9 @@ export class StellarFootprintClient {
     this.requestId = config.requestId;
     this.locale = config.locale;
     this.defaultHeaders = config.headers ?? {};
+    if (config.etagCache !== false) {
+      this.etagCache = new Map();
+    }
 
     const resolvedFetch = config.fetch ?? globalThis.fetch?.bind(globalThis);
     if (typeof resolvedFetch !== "function") {
@@ -159,7 +163,12 @@ export class StellarFootprintClient {
       );
     }
 
-    return this.request<SimulateResult>("/simulate", {
+    const query =
+      options.maxLedgerAge !== undefined
+        ? `?maxLedgerAge=${encodeURIComponent(String(options.maxLedgerAge))}`
+        : "";
+
+    return this.request<SimulateResult>(`/simulate${query}`, {
       method: "POST",
       body: {
         xdr,
@@ -170,6 +179,7 @@ export class StellarFootprintClient {
         ...(options.ledgerSequence !== undefined
           ? { ledgerSequence: options.ledgerSequence }
           : {}),
+        ...(options.dryRun !== undefined ? { dryRun: options.dryRun } : {}),
       },
       signal: options.signal,
       idempotencyKey: options.idempotencyKey,
@@ -479,6 +489,12 @@ export class StellarFootprintClient {
       bodyString = JSON.stringify(init.body);
     }
 
+    const cacheKey = `${init.method}:${url}:${bodyString ?? ""}`;
+    const cached = this.etagCache?.get(cacheKey);
+    if (cached && !headers["If-None-Match"] && !headers["if-none-match"]) {
+      headers["If-None-Match"] = cached.etag;
+    }
+
     let lastError: unknown;
 
     for (let attempt = 0; attempt <= this.retries; attempt++) {
@@ -504,30 +520,20 @@ export class StellarFootprintClient {
             signal: controller.signal,
           });
 
-          const contentType = response.headers.get("content-type") ?? "";
-          if (JSON_CONTENT_TYPE_RE.test(contentType)) {
-            try {
-              payload = (await response.json()) as Record<string, unknown>;
-            } catch (parseErr) {
-              if (parseErr instanceof SyntaxError) {
-                throw new StellarFootprintError(
-                  `Invalid JSON response (status ${response.status})`,
-                  {
-                    status: response.status,
-                    code: "INVALID_RESPONSE",
-                    cause: parseErr,
-                  },
-                );
-              }
-              throw parseErr;
-            }
-          } else {
-            payload = await response.text();
+        if (response.status === 304) {
+          if (cached !== undefined) {
+            return cached.data as T;
           }
-        } finally {
-          clearTimeout(timer);
-          init.signal?.removeEventListener("abort", onAbort);
+          throw new StellarFootprintError(
+            "Received 304 Not Modified with no cached response",
+            { status: 304 },
+          );
         }
+
+        const contentType = response.headers.get("content-type") ?? "";
+        const payload = contentType.includes("application/json")
+          ? ((await response.json()) as Record<string, unknown>)
+          : await response.text();
 
         if (!response.ok) {
           const objPayload =
@@ -579,6 +585,13 @@ export class StellarFootprintClient {
           }
 
           throw err;
+        }
+
+        if (this.etagCache) {
+          const etag = response.headers.get("etag");
+          if (etag) {
+            this.etagCache.set(cacheKey, { etag, data: payload });
+          }
         }
 
         return payload as T;

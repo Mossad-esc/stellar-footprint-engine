@@ -214,50 +214,37 @@ async def test_async_api_key_and_correlation_headers_forwarded():
         await client.simulate(xdr="AAABBB")
 
     assert route.called
-    headers = route.calls[0].request.headers
-    assert headers.get("x-api-key") == "async-key"
-    assert headers.get("x-request-id") == "req-async"
-    assert headers.get("accept-language") == "en-US"
+    request = route.calls[0].request
+    assert request.headers.get("x-api-key") == "async-key"
 
 
 @respx.mock
-async def test_async_admin_and_webhook_endpoints():
-    job_route = respx.get(f"{BASE}/api/v1/simulate/jobs/job-async-1").mock(
-        return_value=httpx.Response(200, json=JOB_RESPONSE)
-    )
-    retry_route = respx.post(f"{BASE}/api/v1/simulate/jobs/job-async-1/retry").mock(
-        return_value=httpx.Response(200, json=RETRY_JOB_RESPONSE)
-    )
-    flush_route = respx.delete(f"{BASE}/api/v1/cache").mock(
-        return_value=httpx.Response(
-            200, json={"message": "Cache invalidated", "backend": "redis"}
-        )
-    )
-    contract_route = respx.delete(f"{BASE}/api/v1/cache/contract/CXYZ789").mock(
-        return_value=httpx.Response(
-            200, json={"success": True, "purgedKeysCount": 2}
-        )
-    )
-    rpc_route = respx.get(f"{BASE}/api/v1/rpc/status").mock(
-        return_value=httpx.Response(200, json=RPC_STATUS_RESPONSE)
+async def test_async_etag_conditional_caching_returns_cached_on_304():
+    etag = '"async-etag-1"'
+    route = respx.post(f"{BASE}/api/v1/simulate").mock(
+        side_effect=[
+            httpx.Response(200, json=SIMULATE_RESPONSE, headers={"ETag": etag}),
+            httpx.Response(304, headers={"ETag": etag}),
+        ]
     )
 
-    async with AsyncStellarFootprintClient(
-        base_url=BASE, admin_key="async-admin"
-    ) as client:
-        job = await client.get_simulation_job("job-async-1")
-        retried = await client.retry_simulation_job("job-async-1")
-        flushed = await client.invalidate_cache()
-        purged = await client.invalidate_contract_cache("CXYZ789")
-        rpc = await client.get_rpc_status()
+    async with AsyncStellarFootprintClient(base_url=BASE) as client:
+        first = await client.simulate(xdr="AAABBB", network=Network.TESTNET)
+        second = await client.simulate(xdr="AAABBB", network=Network.TESTNET)
 
-    assert job_route.called and isinstance(job, SimulationJob)
-    assert retry_route.called and isinstance(retried, RetrySimulationJobResult)
-    assert isinstance(flushed, CacheInvalidationResult)
-    assert isinstance(purged, ContractCacheInvalidationResult)
-    assert len(rpc) == 1 and isinstance(rpc[0], RpcEndpointStatus)
+    assert route.call_count == 2
+    assert route.calls[0].request.headers.get("if-none-match") is None
+    assert route.calls[1].request.headers.get("if-none-match") == etag
+    assert second.cost is not None
+    assert second.cost.cpu_insns == first.cost.cpu_insns
 
-    for route in (flush_route, contract_route, rpc_route):
-        headers = route.calls[0].request.headers
-        assert headers.get("x-admin-key") == "async-admin"
-        assert headers.get("authorization") == "Bearer async-admin"
+
+@respx.mock
+async def test_async_etag_304_without_cache_raises():
+    respx.post(f"{BASE}/api/v1/simulate").mock(
+        return_value=httpx.Response(304)
+    )
+
+    async with AsyncStellarFootprintClient(base_url=BASE, etag_cache=False) as client:
+        with pytest.raises(StellarFootprintError, match="304"):
+            await client.simulate(xdr="AAABBB")

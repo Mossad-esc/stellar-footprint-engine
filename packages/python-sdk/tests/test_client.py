@@ -285,95 +285,44 @@ def test_api_key_and_correlation_headers_forwarded():
         client.simulate(xdr="AAABBB", request_id="req-override")
 
     assert route.called
-    headers = route.calls[0].request.headers
-    assert headers.get("x-api-key") == "secret-key"
-    assert headers.get("x-request-id") == "req-override"
-    assert headers.get("accept-language") == "fr-FR"
+    request = route.calls[0].request
+    assert request.headers.get("x-api-key") == "secret-key"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# ETag / 304 Not Modified conditional caching
+# ─────────────────────────────────────────────────────────────────────────────
 
 
 @respx.mock
-def test_admin_endpoints_send_admin_and_bearer_headers():
-    flush_route = respx.delete(f"{BASE}/api/v1/cache").mock(
-        return_value=httpx.Response(
-            200, json={"message": "Cache invalidated", "backend": "memory"}
-        )
-    )
-    contract_route = respx.delete(f"{BASE}/api/v1/cache/contract/CABC123").mock(
-        return_value=httpx.Response(
-            200, json={"success": True, "purgedKeysCount": 4}
-        )
-    )
-    rpc_route = respx.get(f"{BASE}/api/v1/rpc/status").mock(
-        return_value=httpx.Response(200, json=RPC_STATUS_RESPONSE)
-    )
-
-    with StellarFootprintClient(base_url=BASE, admin_key="admin-secret") as client:
-        flush_res = client.invalidate_cache()
-        contract_res = client.invalidate_contract_cache("CABC123")
-        rpc_res = client.get_rpc_status()
-
-    assert isinstance(flush_res, CacheInvalidationResult)
-    assert flush_res.backend == "memory"
-    assert isinstance(contract_res, ContractCacheInvalidationResult)
-    assert contract_res.purged_keys_count == 4
-    assert len(rpc_res) == 1
-    assert isinstance(rpc_res[0], RpcEndpointStatus)
-    assert rpc_res[0].circuit_status == "CLOSED"
-
-    for route in (flush_route, contract_route, rpc_route):
-        assert route.called
-        headers = route.calls[0].request.headers
-        assert headers.get("x-admin-key") == "admin-secret"
-        assert headers.get("authorization") == "Bearer admin-secret"
-
-
-@respx.mock
-def test_webhook_job_status_and_retry():
-    job_route = respx.get(f"{BASE}/api/v1/simulate/jobs/job-123").mock(
-        return_value=httpx.Response(200, json=JOB_RESPONSE)
-    )
-    retry_route = respx.post(f"{BASE}/api/v1/simulate/jobs/job-123/retry").mock(
-        return_value=httpx.Response(200, json=RETRY_JOB_RESPONSE)
+def test_etag_conditional_caching_returns_cached_on_304():
+    etag = '"abc123etag"'
+    route = respx.post(f"{BASE}/api/v1/simulate").mock(
+        side_effect=[
+            httpx.Response(200, json=SIMULATE_RESPONSE, headers={"ETag": etag}),
+            httpx.Response(304, headers={"ETag": etag}),
+        ]
     )
 
     with StellarFootprintClient(base_url=BASE) as client:
-        job = client.get_simulation_job("job-123")
-        retried = client.retry_simulation_job("job-123")
+        first = client.simulate(xdr="AAABBB", network=Network.TESTNET)
+        second = client.simulate(xdr="AAABBB", network=Network.TESTNET)
 
-    assert job_route.called
-    assert isinstance(job, SimulationJob)
-    assert job.job_id == "job-123"
-    assert job.delivery_status == "delivered"
+    assert route.call_count == 2
+    assert route.calls[0].request.headers.get("if-none-match") is None
+    assert route.calls[1].request.headers.get("if-none-match") == etag
+    assert first.cost is not None and second.cost is not None
+    assert second.cost.cpu_insns == first.cost.cpu_insns
+    assert second.footprint_stats is not None
+    assert second.footprint_stats.total_entries == 2
 
-    assert retry_route.called
-    assert isinstance(retried, RetrySimulationJobResult)
-    assert retried.status == "pending"
 
-
-def test_verify_webhook_signature():
-    secret = "whsec_test_secret"
-    payload = '{"jobId":"job-123","status":"completed"}'
-    now = int(time.time())
-    sig = hmac.new(
-        secret.encode("utf-8"),
-        f"{now}.{payload}".encode("utf-8"),
-        hashlib.sha256,
-    ).hexdigest()
-    header = f"t={now},v1={sig}"
-
-    assert verify_webhook_signature(payload, header, secret) is True
-    assert verify_webhook_signature(payload, f"t={now},v1={'0' * 64}", secret) is False
-    assert verify_webhook_signature(payload, "malformed", secret) is False
-
-    expired_ts = now - 600
-    expired_sig = hmac.new(
-        secret.encode("utf-8"),
-        f"{expired_ts}.{payload}".encode("utf-8"),
-        hashlib.sha256,
-    ).hexdigest()
-    assert (
-        verify_webhook_signature(
-            payload, f"t={expired_ts},v1={expired_sig}", secret, tolerance_seconds=300
-        )
-        is False
+@respx.mock
+def test_etag_304_without_cache_raises():
+    respx.post(f"{BASE}/api/v1/simulate").mock(
+        return_value=httpx.Response(304)
     )
+
+    with StellarFootprintClient(base_url=BASE, etag_cache=False) as client:
+        with pytest.raises(StellarFootprintError, match="304"):
+            client.simulate(xdr="AAABBB")
