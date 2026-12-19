@@ -1,6 +1,8 @@
 import type { NextFunction, Request, Response } from "express";
 
+import metrics from "./metrics";
 import { ErrorCode } from "../constants";
+import { logger } from "../utils/logger";
 
 /**
  * Token Bucket rate limiter.
@@ -23,8 +25,43 @@ export interface TokenBucketStore {
   ): Promise<TokenBucketResult> | TokenBucketResult;
 }
 
+export interface InMemoryTokenBucketStoreOptions {
+  maxEntries?: number;
+}
+
+const DEFAULT_MAX_BUCKET_ENTRIES = 10_000;
+
 export class InMemoryTokenBucketStore implements TokenBucketStore {
   private readonly buckets = new Map<string, MemoryBucket>();
+  private readonly maxEntries: number;
+
+  constructor(options: InMemoryTokenBucketStoreOptions = {}) {
+    this.maxEntries =
+      typeof options.maxEntries === "number" &&
+      Number.isFinite(options.maxEntries) &&
+      options.maxEntries > 0
+        ? Math.floor(options.maxEntries)
+        : envInt("RATE_LIMIT_MAX_ENTRIES", DEFAULT_MAX_BUCKET_ENTRIES);
+  }
+
+  get size(): number {
+    return this.buckets.size;
+  }
+
+  clear(): void {
+    this.buckets.clear();
+  }
+
+  sweepExpired(nowMs: number = Date.now()): number {
+    let removed = 0;
+    for (const [key, bucket] of this.buckets.entries()) {
+      if (nowMs >= bucket.expiresAt) {
+        this.buckets.delete(key);
+        removed += 1;
+      }
+    }
+    return removed;
+  }
 
   consume(
     key: string,
@@ -33,10 +70,24 @@ export class InMemoryTokenBucketStore implements TokenBucketStore {
     cost = 1,
   ): TokenBucketResult {
     const { capacity, refillRatePerSec } = config;
+    const ttlMs = ttlMsFor(config);
     let bucket = this.buckets.get(key);
+
+    if (bucket && nowMs >= bucket.expiresAt) {
+      this.buckets.delete(key);
+      bucket = undefined;
+    }
+
     if (!bucket) {
-      bucket = { tokens: capacity, lastMs: nowMs };
-      this.buckets.set(key, bucket);
+      if (this.buckets.size >= this.maxEntries) {
+        this.sweepExpired(nowMs);
+        while (this.buckets.size >= this.maxEntries) {
+          const oldestKey = this.buckets.keys().next().value;
+          if (oldestKey === undefined) break;
+          this.buckets.delete(oldestKey);
+        }
+      }
+      bucket = { tokens: capacity, lastMs: nowMs, expiresAt: nowMs + ttlMs };
     } else {
       const elapsedSec = Math.max(0, (nowMs - bucket.lastMs) / 1000);
       bucket.tokens = Math.min(
@@ -44,6 +95,9 @@ export class InMemoryTokenBucketStore implements TokenBucketStore {
         bucket.tokens + elapsedSec * refillRatePerSec,
       );
       bucket.lastMs = nowMs;
+      bucket.expiresAt = nowMs + ttlMs;
+      // Refresh LRU order.
+      this.buckets.delete(key);
     }
 
     let allowed = false;
@@ -52,7 +106,7 @@ export class InMemoryTokenBucketStore implements TokenBucketStore {
       allowed = true;
     }
 
-    return buildResult(allowed, bucket.tokens, config, nowMs);
+    return buildResult(allowed, bucket.tokens, config, nowMs, cost);
   }
 }
 
@@ -126,15 +180,18 @@ const TOKEN_BUCKET_LUA = `
 local key = KEYS[1]
 local capacity = tonumber(ARGV[1])
 local refillRate = tonumber(ARGV[2])
-local nowMs = tonumber(ARGV[3])
-local cost = tonumber(ARGV[4])
-local ttlMs = tonumber(ARGV[5])
+local cost = tonumber(ARGV[3])
+local ttlMs = tonumber(ARGV[4])
+
+local time = redis.call('TIME')
+local nowMs = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
 
 local data = redis.call('HMGET', key, 'tokens', 'timestamp')
 local tokens = tonumber(data[1])
 local lastMs = tonumber(data[2])
+local keyExists = (tokens ~= nil and lastMs ~= nil)
 
-if tokens == nil or lastMs == nil then
+if not keyExists then
   tokens = capacity
   lastMs = nowMs
 end
@@ -155,10 +212,12 @@ if tokens >= cost then
   allowed = 1
 end
 
-redis.call('HMSET', key, 'tokens', tokens, 'timestamp', nowMs)
-redis.call('PEXPIRE', key, ttlMs)
+if allowed == 1 or not keyExists then
+  redis.call('HSET', key, 'tokens', tokens, 'timestamp', nowMs)
+  redis.call('PEXPIRE', key, ttlMs)
+end
 
-return { allowed, tostring(tokens) }
+return { allowed, tostring(tokens), nowMs }
 `;
 
 // ---------------------------------------------------------------------------
@@ -168,9 +227,10 @@ return { allowed, tostring(tokens) }
 interface MemoryBucket {
   tokens: number;
   lastMs: number;
+  expiresAt: number;
 }
 
-const memoryBuckets = new Map<string, MemoryBucket>();
+const memoryBuckets = new InMemoryTokenBucketStore();
 
 /** Test hook: clear in-memory buckets. */
 export function __resetMemoryBucketsForTests(): void {
@@ -203,7 +263,7 @@ function consumeMemory(
     allowed = true;
   }
 
-  return buildResult(allowed, bucket.tokens, config, nowMs);
+  return buildResult(allowed, bucket.tokens, config, nowMs, cost);
 }
 
 // ---------------------------------------------------------------------------
@@ -215,6 +275,7 @@ function buildResult(
   tokens: number,
   config: TokenBucketConfig,
   nowMs: number,
+  cost = 1,
 ): TokenBucketResult {
   const { capacity, refillRatePerSec } = config;
   const remaining = Math.max(0, Math.floor(tokens));
@@ -231,10 +292,10 @@ function buildResult(
 
   let retryAfter = 0;
   if (!allowed) {
-    const missingForOne = Math.max(0, 1 - tokens);
+    const missingForCost = Math.max(0, cost - tokens);
     retryAfter =
       refillRatePerSec > 0
-        ? Math.max(1, Math.ceil(missingForOne / refillRatePerSec))
+        ? Math.max(1, Math.ceil(missingForCost / refillRatePerSec))
         : 1;
   }
 
@@ -278,17 +339,24 @@ export async function consumeToken(
         key,
         config.capacity,
         config.refillRatePerSec,
-        nowMs,
         cost,
         ttlMsFor(config),
       );
       if (Array.isArray(raw) && raw.length >= 2) {
         const allowed = Number(raw[0]) === 1;
         const tokens = Number(raw[1]);
-        return buildResult(allowed, tokens, config, nowMs);
+        const authoritativeNowMs =
+          raw.length >= 3 && Number.isFinite(Number(raw[2]))
+            ? Number(raw[2])
+            : nowMs;
+        return buildResult(allowed, tokens, config, authoritativeNowMs, cost);
       }
-    } catch {
-      // Fall through to in-memory on any Redis error.
+    } catch (err) {
+      logger.warn(
+        { err, key },
+        "Rate limiter Redis error — falling back to in-memory",
+      );
+      metrics.recordRateLimiterFallback?.();
     }
   }
   return consumeMemory(key, config, nowMs, cost);
@@ -327,14 +395,24 @@ export function createTokenBucketLimiter(config: TokenBucketConfig) {
       if (config.store) {
         try {
           result = await config.store.consume(key, config, Date.now());
-        } catch {
+        } catch (err) {
+          logger.warn(
+            { err, key },
+            "Rate limiter store error — falling back to in-memory",
+          );
+          metrics.recordRateLimiterFallback?.();
           result = consumeMemory(key, config, Date.now(), 1);
         }
       } else {
         result = await consumeToken(key, config);
       }
-    } catch {
+    } catch (err) {
       // Never block traffic due to limiter failures.
+      logger.warn(
+        { err, key },
+        "Rate limiter unexpected error — allowing request",
+      );
+      metrics.recordRateLimiterFallback?.();
       next();
       return;
     }
