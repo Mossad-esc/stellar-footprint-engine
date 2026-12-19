@@ -10,4 +10,6 @@ export const es = {
   CIRCUIT_OPEN:
     "Servicio temporalmente no disponible. Por favor, reintente más tarde.",
   REQUEST_TIMED_OUT: "La solicitud ha expirado",
+  CONTRACT_NOT_FOUND: "Contrato no encontrado",
+  INVALID_CONTRACT_ID: "ID de contrato inválido",
 } as const;

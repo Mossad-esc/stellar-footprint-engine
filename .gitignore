@@ -40,6 +40,8 @@ __snapshots__/
 # JS / Node
 node_modules/
 coverage/
+lcov.info
+.nyc_output/
 dist/
 build/
 .next/

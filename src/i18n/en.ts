@@ -9,4 +9,6 @@ export const en = {
   UNEXPECTED_ERROR: "Unexpected error",
   CIRCUIT_OPEN: "Service temporarily unavailable. Please retry later.",
   REQUEST_TIMED_OUT: "Request timed out",
+  CONTRACT_NOT_FOUND: "Contract not found",
+  INVALID_CONTRACT_ID: "Invalid contract ID",
 } as const;

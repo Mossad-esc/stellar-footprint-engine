@@ -132,12 +132,31 @@ export async function simulate(
   res: Response,
   next: NextFunction,
 ): Promise<void> {
-  const { xdr, network, webhookUrl, ledgerSequence } = req.body as {
-    xdr?: string;
-    network?: Network;
-    webhookUrl?: string;
-    ledgerSequence?: number;
-  };
+  const { xdr, network, webhookUrl, ledgerSequence, dryRun, maxLedgerAge } =
+    req.body as {
+      xdr?: string;
+      network?: Network;
+      webhookUrl?: string;
+      ledgerSequence?: number;
+      dryRun?: boolean;
+      maxLedgerAge?: unknown;
+    };
+
+  // #288: reject dryRun + webhookUrl combination
+  if (
+    dryRun === true &&
+    webhookUrl &&
+    typeof webhookUrl === "string" &&
+    webhookUrl.length > 0
+  ) {
+    return next(
+      new AppError(
+        "Cannot use dryRun with webhookUrl",
+        HTTP_STATUS.BAD_REQUEST,
+        ErrorCode.INVALID_QUERY_PARAMETERS,
+      ),
+    );
+  }
 
   const xdrCheck = validateXdrInput(xdr);
   if (!xdrCheck.valid) {
@@ -163,6 +182,20 @@ export async function simulate(
         new AppError(
           ERROR_MESSAGES.INVALID_LEDGER_SEQUENCE,
           HTTP_STATUS.BAD_REQUEST,
+        ),
+      );
+    }
+  }
+
+  // #288: validate maxLedgerAge when provided
+  if (maxLedgerAge !== undefined) {
+    const parsedMaxLedgerAge = Number(maxLedgerAge);
+    if (!Number.isInteger(parsedMaxLedgerAge) || parsedMaxLedgerAge <= 0) {
+      return next(
+        new AppError(
+          "maxLedgerAge must be a positive integer",
+          HTTP_STATUS.BAD_REQUEST,
+          ErrorCode.INVALID_QUERY_PARAMETERS,
         ),
       );
     }
@@ -199,6 +232,8 @@ export async function simulate(
       // ignore — never block the request for a metrics failure
     }
 
+    // #288: record simulation metrics only once — after the simulation completes,
+    // not again in the webhook delivery catch handler.
     void simulateTransaction(xdrValue, net, undefined, ledgerSequence)
       .then((result) => {
         const duration = (Date.now() - start) / 1000;
@@ -206,8 +241,11 @@ export async function simulate(
         metrics.recordSimulationDuration(net, duration);
         return deliverWebhook(jobId, result);
       })
-      .catch(() => {
-        metrics.recordSimulation(net, false);
+      .catch((err: unknown) => {
+        // Only fail the job on webhook delivery error; do not double-count simulation metrics.
+        if ((err as { isSimulationError?: boolean })?.isSimulationError) {
+          metrics.recordSimulation(net, false);
+        }
         failJob(jobId);
       })
       .finally(() => {
@@ -318,14 +356,79 @@ export async function simulateBatch(
   metrics.incrementActiveSimulations();
 
   try {
-    const tasks = transactions.map(({ xdr, ledgerSequence }, index) => () => {
-      if (!xdr) return Promise.reject(new Error(ERROR_MESSAGES.MISSING_XDR));
+    const tasks = transactions.map((item, index) => () => {
+      // #289: guard null/non-object elements before destructuring
+      if (item === null || typeof item !== "object" || Array.isArray(item)) {
+        return Promise.reject(
+          Object.assign(
+            new AppError(
+              "Each transaction must be a non-null object with an xdr field",
+              HTTP_STATUS.BAD_REQUEST,
+              ErrorCode.BAD_REQUEST,
+            ),
+            { batchIndex: index },
+          ),
+        );
+      }
+
+      const { xdr, ledgerSequence } = item as {
+        xdr?: unknown;
+        ledgerSequence?: unknown;
+      };
+
+      // #289: validate xdr per item using validateXdrInput
+      const xdrCheck = validateXdrInput(xdr);
+      if (!xdrCheck.valid) {
+        return Promise.reject(
+          Object.assign(
+            new AppError(
+              xdrCheck.error!,
+              HTTP_STATUS.BAD_REQUEST,
+              ErrorCode.MISSING_XDR,
+            ),
+            { batchIndex: index },
+          ),
+        );
+      }
+
+      // #289: validate ledgerSequence when provided
+      if (ledgerSequence !== undefined) {
+        if (
+          !Number.isInteger(ledgerSequence) ||
+          (ledgerSequence as number) <= 0
+        ) {
+          return Promise.reject(
+            Object.assign(
+              new AppError(
+                ERROR_MESSAGES.INVALID_LEDGER_SEQUENCE,
+                HTTP_STATUS.BAD_REQUEST,
+                ErrorCode.INVALID_LEDGER_SEQUENCE,
+              ),
+              { batchIndex: index },
+            ),
+          );
+        }
+      }
+
+      const xdrValue = xdr as string;
+      const start = Date.now();
+
       return simulateTransaction(
-        xdr as string,
+        xdrValue,
         net,
         res.locals.abortSignal,
-        ledgerSequence,
-      ).then((result) => ({ index, ...result }));
+        ledgerSequence as number | undefined,
+      ).then((result) => {
+        // #289: emit metrics per item
+        const duration = (Date.now() - start) / 1000;
+        try {
+          metrics.recordXdrBytes(Buffer.from(xdrValue, "base64").length);
+        } catch {
+          // ignore metrics failures
+        }
+        metrics.recordSimulationDuration(net, duration);
+        return { index, ...result };
+      });
     });
 
     const settled: PromiseSettledResult<{
@@ -1007,4 +1110,188 @@ export function getSimulationJob(
     data: job,
   };
   res.status(HTTP_STATUS.OK).json(response);
+}
+
+// ---------------------------------------------------------------------------
+// #290 — GET /contract/:contractId/ttl — fetch on-chain TTL for a contract
+// ---------------------------------------------------------------------------
+
+export async function contractTtl(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  const { contractId } = req.params as { contractId?: string };
+  const networkParam = (req.query.network as string) || DEFAULT_NETWORK;
+
+  // Validate contractId using StellarSdk StrKey CRC16 checksum verification
+  const StellarSdkLib =
+    require("@stellar/stellar-sdk") as typeof import("@stellar/stellar-sdk");
+  if (!contractId || !StellarSdkLib.StrKey.isValidContract(contractId)) {
+    return next(
+      new AppError(
+        "Invalid contract ID",
+        HTTP_STATUS.BAD_REQUEST,
+        ErrorCode.INVALID_CONTRACT_ID,
+      ),
+    );
+  }
+
+  if (
+    networkParam !== NETWORKS.MAINNET &&
+    networkParam !== NETWORKS.TESTNET &&
+    networkParam !== NETWORKS.FUTURENET
+  ) {
+    return next(
+      new AppError(ERROR_MESSAGES.INVALID_NETWORK, HTTP_STATUS.BAD_REQUEST),
+    );
+  }
+
+  const net = networkParam as Network;
+
+  try {
+    const { getRpcServer } =
+      require("@config/stellar") as typeof import("@config/stellar");
+    const server = getRpcServer(net);
+
+    // Build the contract instance ledger key
+    const contractHash = StellarSdkLib.StrKey.decodeContract(contractId);
+    const contractInstanceKey = StellarSdkLib.xdr.LedgerKey.contractData(
+      new StellarSdkLib.xdr.LedgerKeyContractData({
+        contract: StellarSdkLib.xdr.ScAddress.scAddressTypeContract(
+          StellarSdkLib.xdr.Hash.fromXDR(contractHash),
+        ),
+        key: StellarSdkLib.xdr.ScVal.scvLedgerKeyContractInstance(),
+        durability: StellarSdkLib.xdr.ContractDataDurability.persistent(),
+      }),
+    );
+
+    const entries = await server.getLedgerEntries(contractInstanceKey);
+
+    if (!entries.entries || entries.entries.length === 0) {
+      return next(
+        new AppError(
+          "Contract not found",
+          HTTP_STATUS.NOT_FOUND,
+          ErrorCode.CONTRACT_NOT_FOUND,
+        ),
+      );
+    }
+
+    const entry = entries.entries[0];
+    const liveUntilLedger = entry.liveUntilLedgerSeq ?? null;
+    const latestLedger = entries.latestLedger;
+    const expiresInLedgers =
+      liveUntilLedger !== null ? liveUntilLedger - latestLedger : null;
+
+    const response: ResponseEnvelope = {
+      success: true,
+      data: {
+        contractId,
+        network: net,
+        liveUntilLedger,
+        latestLedger,
+        expiresInLedgers,
+        isExpired:
+          liveUntilLedger !== null ? liveUntilLedger <= latestLedger : null,
+      },
+    };
+    res.status(HTTP_STATUS.OK).json(response);
+  } catch (err: unknown) {
+    const message =
+      err instanceof Error ? err.message : ERROR_MESSAGES.UNEXPECTED_ERROR;
+    next(new AppError(message, HTTP_STATUS.INTERNAL_SERVER_ERROR));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// #291 — POST /decode/batch — decode multiple XDR values in one request
+// ---------------------------------------------------------------------------
+
+function validateBody<T>(
+  schema: {
+    safeParse: (data: unknown) => {
+      success: boolean;
+      error?: { issues: { path: (string | number)[]; message: string }[] };
+      data?: T;
+    };
+  },
+  body: unknown,
+):
+  | { valid: true; data: T }
+  | {
+      valid: false;
+      error: string;
+      details: { field: string; message: string }[];
+    } {
+  const result = schema.safeParse(body);
+  if (result.success && result.data !== undefined) {
+    return { valid: true, data: result.data };
+  }
+  const issues = result.error?.issues ?? [];
+  const details = issues.map((issue) => ({
+    field: issue.path.length > 0 ? issue.path.join(".") : "(root)",
+    message: issue.message,
+  }));
+  const errorMessage =
+    details.length > 0
+      ? details.map((d) => `${d.field}: ${d.message}`).join("; ")
+      : "Invalid request body";
+  return { valid: false, error: errorMessage, details };
+}
+
+export async function decodeBatch(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  const { z } = require("zod") as typeof import("zod");
+
+  const DecodeBatchSchema = z.object({
+    items: z
+      .array(
+        z.object({
+          xdr: z.string().min(1, "xdr must be a non-empty string"),
+          type: z
+            .enum(["transaction", "operation", "ledger_key", "auth_entry"])
+            .optional()
+            .default("transaction"),
+        }),
+      )
+      .min(1, "items must be a non-empty array")
+      .max(BATCH_MAX_SIZE, `items must not exceed ${BATCH_MAX_SIZE} entries`),
+  });
+
+  const parsed = validateBody(DecodeBatchSchema, req.body);
+  if (!parsed.valid) {
+    return next(
+      new AppError(
+        parsed.error,
+        HTTP_STATUS.BAD_REQUEST,
+        ErrorCode.BAD_REQUEST,
+        parsed.details,
+      ),
+    );
+  }
+
+  const { items } = parsed.data;
+
+  const results = items.map(
+    (item: { xdr: string; type?: string }, index: number) => {
+      const xdrCheck = validateXdrInput(item.xdr);
+      if (!xdrCheck.valid) {
+        return {
+          index,
+          success: false,
+          error: xdrCheck.error,
+          code: getErrorCodeByMessage(xdrCheck.error!, HTTP_STATUS.BAD_REQUEST),
+        };
+      }
+
+      const result = decodeXdr(item.xdr, item.type as XdrType);
+      return { index, ...result };
+    },
+  );
+
+  res.status(HTTP_STATUS.OK).json({ results });
 }

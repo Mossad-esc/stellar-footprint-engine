@@ -73,14 +73,18 @@ export function errorHandler(
       ? err.code
       : getErrorCodeByMessage(rawMessage, statusCode);
 
-  const response: ResponseEnvelope & { requestId?: string } = {
-    success: false,
-    error: message,
-    code,
-    ...(res.locals.requestId
-      ? { requestId: res.locals.requestId as string }
-      : {}),
-  };
+  const response: ResponseEnvelope & { requestId?: string; details?: unknown } =
+    {
+      success: false,
+      error: message,
+      code,
+      ...(err instanceof AppError && err.details !== undefined
+        ? { details: err.details }
+        : {}),
+      ...(res.locals.requestId
+        ? { requestId: res.locals.requestId as string }
+        : {}),
+    };
 
   res.status(statusCode).json(response);
 }

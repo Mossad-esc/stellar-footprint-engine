@@ -1,6 +1,11 @@
 import { Router } from "express";
 
 import {
+  simulateRateLimiter,
+  decodeRateLimiter,
+  feeRateLimiter,
+} from "../middleware/rateLimiter";
+import {
   health,
   liveness,
   readiness,
@@ -19,12 +24,9 @@ import {
   supportedNetworks,
   simulateDryRun,
   getSimulateHistory,
+  contractTtl,
+  decodeBatch,
 } from "./controllers";
-import {
-  simulateRateLimiter,
-  decodeRateLimiter,
-  feeRateLimiter,
-} from "../middleware/rateLimiter";
 
 const router = Router();
 
@@ -81,5 +83,11 @@ router.delete("/cache", invalidateCache);
 
 // GET /openapi.json — serve raw OpenAPI spec as JSON
 router.get("/openapi.json", openApiSpec);
+
+// GET /contract/:contractId/ttl — fetch on-chain TTL for a contract (#290)
+router.get("/contract/:contractId/ttl", contractTtl);
+
+// POST /decode/batch — decode multiple XDR values in one request (#291)
+router.post("/decode/batch", decodeRateLimiter, decodeBatch);
 
 export default router;
