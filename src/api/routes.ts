@@ -1,6 +1,11 @@
 import { Router } from "express";
 
 import {
+  simulateRateLimiter,
+  decodeRateLimiter,
+  feeRateLimiter,
+} from "../middleware/rateLimiter";
+import {
   health,
   liveness,
   readiness,
@@ -126,6 +131,12 @@ router.get("/openapi.json", staticCacheMiddleware, openApiSpec);
 router.get("/contract/:contractId/ttl", contractTtl);
 
 // POST /decode/batch — decode multiple XDR strings in a single request
+router.post("/decode/batch", decodeRateLimiter, decodeBatch);
+
+// GET /contract/:contractId/ttl — fetch on-chain TTL for a contract (#290)
+router.get("/contract/:contractId/ttl", contractTtl);
+
+// POST /decode/batch — decode multiple XDR values in one request (#291)
 router.post("/decode/batch", decodeRateLimiter, decodeBatch);
 
 export default router;

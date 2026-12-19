@@ -251,6 +251,20 @@ export async function simulate(
     }
   }
 
+  // #288: validate maxLedgerAge when provided
+  if (maxLedgerAge !== undefined) {
+    const parsedMaxLedgerAge = Number(maxLedgerAge);
+    if (!Number.isInteger(parsedMaxLedgerAge) || parsedMaxLedgerAge <= 0) {
+      return next(
+        new AppError(
+          "maxLedgerAge must be a positive integer",
+          HTTP_STATUS.BAD_REQUEST,
+          ErrorCode.INVALID_QUERY_PARAMETERS,
+        ),
+      );
+    }
+  }
+
   const net: Network = (network as Network) || DEFAULT_NETWORK;
 
   // maxLedgerAge from query param or Cache-Control: max-age-ledgers=N
@@ -311,8 +325,11 @@ export async function simulate(
         metrics.recordSimulationDuration(net, duration);
         return deliverWebhook(jobId, result);
       })
-      .catch(() => {
-        metrics.recordSimulation(net, false);
+      .catch((err: unknown) => {
+        // Only fail the job on webhook delivery error; do not double-count simulation metrics.
+        if ((err as { isSimulationError?: boolean })?.isSimulationError) {
+          metrics.recordSimulation(net, false);
+        }
         failJob(jobId);
       })
       .finally(() => {
@@ -425,14 +442,79 @@ export async function simulateBatch(
   metrics.incrementActiveSimulations();
 
   try {
-    const tasks = transactions.map(({ xdr, ledgerSequence }, index) => () => {
-      if (!xdr) return Promise.reject(new Error(ERROR_MESSAGES.MISSING_XDR));
+    const tasks = transactions.map((item, index) => () => {
+      // #289: guard null/non-object elements before destructuring
+      if (item === null || typeof item !== "object" || Array.isArray(item)) {
+        return Promise.reject(
+          Object.assign(
+            new AppError(
+              "Each transaction must be a non-null object with an xdr field",
+              HTTP_STATUS.BAD_REQUEST,
+              ErrorCode.BAD_REQUEST,
+            ),
+            { batchIndex: index },
+          ),
+        );
+      }
+
+      const { xdr, ledgerSequence } = item as {
+        xdr?: unknown;
+        ledgerSequence?: unknown;
+      };
+
+      // #289: validate xdr per item using validateXdrInput
+      const xdrCheck = validateXdrInput(xdr);
+      if (!xdrCheck.valid) {
+        return Promise.reject(
+          Object.assign(
+            new AppError(
+              xdrCheck.error!,
+              HTTP_STATUS.BAD_REQUEST,
+              ErrorCode.MISSING_XDR,
+            ),
+            { batchIndex: index },
+          ),
+        );
+      }
+
+      // #289: validate ledgerSequence when provided
+      if (ledgerSequence !== undefined) {
+        if (
+          !Number.isInteger(ledgerSequence) ||
+          (ledgerSequence as number) <= 0
+        ) {
+          return Promise.reject(
+            Object.assign(
+              new AppError(
+                ERROR_MESSAGES.INVALID_LEDGER_SEQUENCE,
+                HTTP_STATUS.BAD_REQUEST,
+                ErrorCode.INVALID_LEDGER_SEQUENCE,
+              ),
+              { batchIndex: index },
+            ),
+          );
+        }
+      }
+
+      const xdrValue = xdr as string;
+      const start = Date.now();
+
       return simulateTransaction(
-        xdr as string,
+        xdrValue,
         net,
         res.locals.abortSignal,
-        ledgerSequence,
-      ).then((result) => ({ index, ...result }));
+        ledgerSequence as number | undefined,
+      ).then((result) => {
+        // #289: emit metrics per item
+        const duration = (Date.now() - start) / 1000;
+        try {
+          metrics.recordXdrBytes(Buffer.from(xdrValue, "base64").length);
+        } catch {
+          // ignore metrics failures
+        }
+        metrics.recordSimulationDuration(net, duration);
+        return { index, ...result };
+      });
     });
 
     const settled: PromiseSettledResult<{
