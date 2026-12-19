@@ -259,3 +259,179 @@ export interface DecodeResult {
   decoded?: unknown;
   error?: string;
 }
+
+export interface NetworkOption {
+  network?: Network;
+}
+
+export interface ValidateResult {
+  valid: boolean;
+  errors: string[];
+  warnings: string[];
+  network: Network;
+}
+
+export interface RestoreResult {
+  needsRestore: boolean;
+  restoreXdr?: string;
+  fee?: string;
+  resourceFee?: string;
+}
+
+export interface DryRunOperation {
+  type: string;
+  source: string | null;
+  invocation?: ContractInvocation;
+  authEntries?: AuthEntry[];
+  requiredSigners?: string[];
+}
+
+export interface DryRunResult {
+  dryRun: true;
+  network: string;
+  sourceAccount: string;
+  sequence: string;
+  operationCount: number;
+  operations: DryRunOperation[];
+}
+
+export interface ContractTtlResult {
+  contractId: string;
+  network: Network;
+  liveUntilLedger: number;
+  remainingLedgers: number;
+  estimatedExpirationDate: string | null;
+  currentLedger: number;
+}
+
+export interface DecodeBatchItem {
+  id?: string;
+  xdr: string;
+  type?: XdrType;
+}
+
+export interface DecodeBatchItemResult {
+  id?: string;
+  success: boolean;
+  decoded?: unknown;
+  error?: string;
+}
+
+export interface DecodeBatchResult {
+  success: boolean;
+  results: DecodeBatchItemResult[];
+}
+
+export interface NetworkStatusResult {
+  ledger: number;
+  baseFee: string;
+  networkPassphrase: string;
+  rpcLatencyMs: number;
+}
+
+export type AllNetworkStatusResult = Partial<
+  Record<Network, NetworkStatusResult | { error: string }>
+>;
+
+export interface SupportedNetworksResult {
+  success: boolean;
+  networks: Network[];
+}
+
+export interface SimulateHistoryOptions {
+  limit?: number;
+  offset?: number;
+  status?: "success" | "failed";
+}
+
+export interface SimulateHistoryEntry {
+  timestamp: string;
+  network: string;
+  success: boolean;
+  readOnlyCount: number;
+  readWriteCount: number;
+}
+
+export interface SimulateHistoryResult {
+  page: number;
+  limit: number;
+  total: number;
+  hasMore: boolean;
+  data: SimulateHistoryEntry[];
+}
+
+export interface HealthStatus {
+  status: string;
+  uptime: number;
+  version: string;
+  timestamp: string;
+}
+
+export interface ReadinessCheck {
+  status: string;
+  details?: unknown;
+}
+
+export interface ReadinessStatus {
+  status: "ready" | "not ready" | string;
+  checks: Record<string, ReadinessCheck>;
+  timestamp: string;
+}
+
+export interface DependentTx {
+  xdr: string;
+  dependsOn?: number[];
+  ledgerSequence?: number;
+}
+
+export interface DependentBatchItem extends SimulateResult {
+  index: number;
+  tier: number;
+}
+
+export interface DependentBatchExecutionTier {
+  tier: number;
+  indices: number[];
+}
+
+export interface DependentBatchResult {
+  success: boolean;
+  results: DependentBatchItem[];
+  executionTrace: DependentBatchExecutionTier[];
+  error?: string;
+}
+
+export interface RpcStatusResult {
+  success?: boolean;
+  [key: string]: unknown;
+}
+
+export interface SimulationJobResult {
+  success?: boolean;
+  jobId?: string;
+  status?: string;
+  [key: string]: unknown;
+}
+
+export interface CacheInvalidationResult {
+  success: boolean;
+  [key: string]: unknown;
+}
+
+export interface JsonRpcRequest {
+  jsonrpc?: "2.0";
+  id?: string | number | null;
+  method: string;
+  params?: unknown;
+}
+
+export interface JsonRpcResponse {
+  jsonrpc: "2.0";
+  id: string | number | null;
+  result?: unknown;
+  error?: {
+    code: number;
+    message: string;
+    data?: unknown;
+  };
+}

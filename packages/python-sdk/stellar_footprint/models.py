@@ -9,7 +9,7 @@ than raw dictionaries.
 from __future__ import annotations
 
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 
 from pydantic import BaseModel, Field
 
@@ -38,6 +38,13 @@ class ContractType(str, Enum):
     TOKEN = "token"
     SAC = "sac"
     UNKNOWN = "unknown"
+
+
+class XdrType(str, Enum):
+    TRANSACTION = "transaction"
+    OPERATION = "operation"
+    LEDGER_KEY = "ledger_key"
+    AUTH_ENTRY = "auth_entry"
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -234,16 +241,185 @@ class FeeEstimate(BaseModel):
     model_config = {"populate_by_name": True}
 
 
+class FootprintInput(BaseModel):
+    read_only: List[str] = Field(default_factory=list, alias="readOnly")
+    read_write: List[str] = Field(default_factory=list, alias="readWrite")
+
+    model_config = {"populate_by_name": True}
+
+
 class FootprintDiff(BaseModel):
     """
     Result of comparing two transaction footprints via
     ``POST /api/v1/footprint/diff``.
     """
 
-    added: Optional[Footprint] = None
-    removed: Optional[Footprint] = None
+    added: Optional[Union[Footprint, FootprintInput]] = None
+    removed: Optional[Union[Footprint, FootprintInput]] = None
     moved: Optional[Dict[str, List[FootprintEntry]]] = None
-    unchanged: Optional[Footprint] = None
+    unchanged: Optional[Union[Footprint, FootprintInput]] = None
+
+
+class ValidateResult(BaseModel):
+    valid: bool
+    errors: List[str] = Field(default_factory=list)
+    warnings: List[str] = Field(default_factory=list)
+    network: str
+
+
+class RestoreResult(BaseModel):
+    needs_restore: bool = Field(..., alias="needsRestore")
+    restore_xdr: Optional[str] = Field(None, alias="restoreXdr")
+    fee: Optional[str] = None
+    resource_fee: Optional[str] = Field(None, alias="resourceFee")
+
+    model_config = {"populate_by_name": True}
+
+
+class DryRunOperation(BaseModel):
+    type: str
+    source: Optional[str] = None
+    invocation: Optional[ContractInvocation] = None
+    auth_entries: Optional[List[AuthEntry]] = Field(None, alias="authEntries")
+    required_signers: Optional[List[str]] = Field(None, alias="requiredSigners")
+
+    model_config = {"populate_by_name": True}
+
+
+class DryRunResult(BaseModel):
+    dry_run: bool = Field(..., alias="dryRun")
+    network: str
+    source_account: str = Field(..., alias="sourceAccount")
+    sequence: str
+    operation_count: int = Field(..., alias="operationCount")
+    operations: List[DryRunOperation] = Field(default_factory=list)
+
+    model_config = {"populate_by_name": True}
+
+
+class ContractTtlResult(BaseModel):
+    contract_id: str = Field(..., alias="contractId")
+    network: str
+    live_until_ledger: int = Field(..., alias="liveUntilLedger")
+    remaining_ledgers: int = Field(..., alias="remainingLedgers")
+    estimated_expiration_date: Optional[str] = Field(None, alias="estimatedExpirationDate")
+    current_ledger: int = Field(..., alias="currentLedger")
+
+    model_config = {"populate_by_name": True}
+
+
+class DecodeBatchItem(BaseModel):
+    id: Optional[str] = None
+    xdr: str
+    type: str = "transaction"
+
+
+class DecodeBatchItemResult(BaseModel):
+    id: Optional[str] = None
+    success: bool
+    decoded: Optional[Any] = None
+    error: Optional[str] = None
+
+
+class DecodeBatchResult(BaseModel):
+    success: bool
+    results: List[DecodeBatchItemResult] = Field(default_factory=list)
+
+
+class NetworkStatusResult(BaseModel):
+    ledger: int
+    base_fee: str = Field(..., alias="baseFee")
+    network_passphrase: str = Field(..., alias="networkPassphrase")
+    rpc_latency_ms: int = Field(..., alias="rpcLatencyMs")
+
+    model_config = {"populate_by_name": True}
+
+
+class SupportedNetworksResult(BaseModel):
+    success: bool
+    networks: List[str] = Field(default_factory=list)
+
+
+class SimulateHistoryEntry(BaseModel):
+    timestamp: str
+    network: str
+    success: bool
+    read_only_count: int = Field(..., alias="readOnlyCount")
+    read_write_count: int = Field(..., alias="readWriteCount")
+
+    model_config = {"populate_by_name": True}
+
+
+class SimulateHistoryResult(BaseModel):
+    page: int
+    limit: int
+    total: int
+    has_more: bool = Field(..., alias="hasMore")
+    data: List[SimulateHistoryEntry] = Field(default_factory=list)
+
+    model_config = {"populate_by_name": True}
+
+
+class HealthStatus(BaseModel):
+    status: str
+    uptime: float
+    version: str
+    timestamp: str
+
+
+class ReadinessCheck(BaseModel):
+    status: str
+    details: Optional[Any] = None
+
+
+class ReadinessStatus(BaseModel):
+    status: str
+    checks: Dict[str, ReadinessCheck] = Field(default_factory=dict)
+    timestamp: str
+
+
+class BatchTransactionInput(BaseModel):
+    xdr: str
+    ledger_sequence: Optional[int] = Field(None, alias="ledgerSequence")
+
+    model_config = {"populate_by_name": True}
+
+
+class BatchSimulateItem(SimulationResult):
+    index: int
+
+
+class BatchSimulateResult(BaseModel):
+    results: List[BatchSimulateItem] = Field(default_factory=list)
+
+
+class DependentTx(BaseModel):
+    xdr: str
+    depends_on: Optional[List[int]] = Field(None, alias="dependsOn")
+    ledger_sequence: Optional[int] = Field(None, alias="ledgerSequence")
+
+    model_config = {"populate_by_name": True}
+
+
+class DependentBatchItem(SimulationResult):
+    index: int
+    tier: int
+
+
+class DependentBatchExecutionTier(BaseModel):
+    tier: int
+    indices: List[int] = Field(default_factory=list)
+
+
+class DependentBatchResult(BaseModel):
+    success: bool
+    results: List[DependentBatchItem] = Field(default_factory=list)
+    execution_trace: List[DependentBatchExecutionTier] = Field(
+        default_factory=list, alias="executionTrace"
+    )
+    error: Optional[str] = None
+
+    model_config = {"populate_by_name": True}
 
 
 class ServiceResponse(BaseModel):
@@ -262,6 +438,7 @@ __all__ = [
     "Network",
     "StorageCategory",
     "ContractType",
+    "XdrType",
     "AssetInfo",
     "TtlInfo",
     "TtlExtensionRecommendation",
@@ -270,6 +447,7 @@ __all__ = [
     "FootprintStats",
     "FootprintEntry",
     "Footprint",
+    "FootprintInput",
     "ContractInvocation",
     "AuthEntry",
     "ContractEvent",
@@ -279,5 +457,27 @@ __all__ = [
     "FeeBreakdownDetail",
     "FeeEstimate",
     "FootprintDiff",
+    "ValidateResult",
+    "RestoreResult",
+    "DryRunOperation",
+    "DryRunResult",
+    "ContractTtlResult",
+    "DecodeBatchItem",
+    "DecodeBatchItemResult",
+    "DecodeBatchResult",
+    "NetworkStatusResult",
+    "SupportedNetworksResult",
+    "SimulateHistoryEntry",
+    "SimulateHistoryResult",
+    "HealthStatus",
+    "ReadinessCheck",
+    "ReadinessStatus",
+    "BatchTransactionInput",
+    "BatchSimulateItem",
+    "BatchSimulateResult",
+    "DependentTx",
+    "DependentBatchItem",
+    "DependentBatchExecutionTier",
+    "DependentBatchResult",
     "ServiceResponse",
 ]
