@@ -25,9 +25,10 @@
  *   SFE_NETWORK    Default network when --network is omitted (default: testnet)
  */
 
+import * as fs from "fs";
 import * as http from "http";
 import * as https from "https";
-import * as url from "url";
+import * as path from "path";
 
 import { Command } from "commander";
 
@@ -52,23 +53,45 @@ const c = {
 // HTTP client (Node built-in — no additional dep required)
 // ─────────────────────────────────────────────────────────────────────────────
 
-interface RequestOptions {
+export interface RequestOptions {
   method: "GET" | "POST" | "DELETE";
   path: string;
   body?: unknown;
   baseUrl?: string;
   apiKey?: string;
+  timeoutMs?: number;
 }
 
-function request<T>(opts: RequestOptions): Promise<T> {
+const DEFAULT_TIMEOUT_MS = 30_000;
+
+export function getCliVersion(): string {
+  try {
+    const pkgPath = path.resolve(__dirname, "../../package.json");
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as {
+      version?: string;
+    };
+    return pkg.version ?? "0.0.0";
+  } catch {
+    return "0.0.0";
+  }
+}
+
+export function request<T>(opts: RequestOptions): Promise<T> {
   const baseUrl =
     opts.baseUrl ?? process.env["SFE_BASE_URL"] ?? "http://localhost:3000";
   const apiKey = opts.apiKey ?? process.env["SFE_API_KEY"];
+  const timeoutMs =
+    opts.timeoutMs ??
+    (Number(process.env["SFE_TIMEOUT_MS"]) || DEFAULT_TIMEOUT_MS);
 
-  const parsed = url.parse(baseUrl);
-  const isHttps = parsed.protocol === "https:";
+  const targetUrl = new URL(opts.path, baseUrl);
+  const isHttps = targetUrl.protocol === "https:";
   const transport = isHttps ? https : http;
-  const port = parsed.port ? parseInt(parsed.port, 10) : isHttps ? 443 : 3000;
+  const port = targetUrl.port
+    ? parseInt(targetUrl.port, 10)
+    : isHttps
+      ? 443
+      : 80;
 
   const bodyStr =
     opts.body !== undefined ? JSON.stringify(opts.body) : undefined;
@@ -84,9 +107,9 @@ function request<T>(opts: RequestOptions): Promise<T> {
   return new Promise((resolve, reject) => {
     const req = transport.request(
       {
-        hostname: parsed.hostname ?? "localhost",
+        hostname: targetUrl.hostname || "localhost",
         port,
-        path: `${parsed.path ?? ""}${opts.path}`,
+        path: `${targetUrl.pathname}${targetUrl.search}`,
         method: opts.method,
         headers,
       },
@@ -94,20 +117,45 @@ function request<T>(opts: RequestOptions): Promise<T> {
         const chunks: Buffer[] = [];
         res.on("data", (chunk: Buffer) => chunks.push(chunk));
         res.on("end", () => {
+          const statusCode = res.statusCode ?? 0;
           const raw = Buffer.concat(chunks).toString("utf8");
+          let parsedBody: unknown;
           try {
-            const parsed = JSON.parse(raw) as T;
-            resolve(parsed);
+            parsedBody = JSON.parse(raw);
           } catch {
             reject(
               new Error(
-                `Non-JSON response (${res.statusCode}): ${raw.slice(0, 200)}`,
+                `Non-JSON response (${statusCode}): ${raw.slice(0, 200)}`,
               ),
             );
+            return;
           }
+
+          if (statusCode < 200 || statusCode >= 300) {
+            const errObj =
+              typeof parsedBody === "object" && parsedBody !== null
+                ? (parsedBody as {
+                    error?: string;
+                    detail?: string;
+                    message?: string;
+                  })
+                : {};
+            const detail =
+              errObj.error ??
+              errObj.detail ??
+              errObj.message ??
+              raw.slice(0, 200);
+            reject(new Error(`HTTP ${statusCode}: ${detail}`));
+            return;
+          }
+
+          resolve(parsedBody as T);
         });
       },
     );
+    req.setTimeout(timeoutMs, () => {
+      req.destroy(new Error(`Request timed out after ${timeoutMs}ms`));
+    });
     req.on("error", reject);
     if (bodyStr) req.write(bodyStr);
     req.end();
@@ -128,10 +176,15 @@ function table(rows: [string, string][], title?: string): void {
   }
 }
 
-function footprintSection(label: string, entries: FootprintEntry[]): void {
+function footprintSection(
+  label: string,
+  entries: (FootprintEntry | string)[],
+): void {
   if (!entries.length) return;
   console.log(`\n${c.bold(label)} ${c.dim(`(${entries.length} entries)`)}`);
-  for (const e of entries) {
+  for (const rawEntry of entries) {
+    const e: FootprintEntry =
+      typeof rawEntry === "string" ? { xdr: rawEntry } : rawEntry;
     const type = e.type ?? "Unknown";
     const coloured =
       type === "ContractData" || type === "contractData"
@@ -158,69 +211,80 @@ interface FootprintEntry {
   contractId?: string;
 }
 
+interface RawFootprint {
+  readOnly: string[];
+  readWrite: string[];
+}
+
 interface SimulateResponse {
   success: boolean;
-  data?: {
-    success?: boolean;
-    footprint?: {
-      readOnly: FootprintEntry[];
-      readWrite: FootprintEntry[];
-    };
-    footprintStats?: {
-      readOnlyCount: number;
-      readWriteCount: number;
-      totalEntries: number;
-      estimatedSizeBytes: number;
-    };
-    cost?: { cpuInsns: string; memBytes: string };
-    resourceFee?: string;
-    contracts?: string[];
-    warnings?: string[];
+  footprint?: {
+    readOnly: FootprintEntry[];
+    readWrite: FootprintEntry[];
   };
+  rawFootprint?: RawFootprint;
+  footprintStats?: {
+    readOnlyCount: number;
+    readWriteCount: number;
+    totalEntries: number;
+    estimatedSizeBytes: number;
+  };
+  cost?: { cpuInsns: string; memBytes: string };
+  resourceFee?: string;
+  contracts?: string[];
+  warnings?: string[];
   error?: string;
 }
 
 interface DiffResponse {
   success: boolean;
   data?: {
-    added: { readOnly: FootprintEntry[]; readWrite: FootprintEntry[] };
-    removed: { readOnly: FootprintEntry[]; readWrite: FootprintEntry[] };
-    moved: { toReadOnly: FootprintEntry[]; toReadWrite: FootprintEntry[] };
-    unchanged: { readOnly: FootprintEntry[]; readWrite: FootprintEntry[] };
+    added: RawFootprint;
+    removed: RawFootprint;
+    unchanged: RawFootprint;
   };
   error?: string;
 }
 
 interface DecodeResponse {
   success: boolean;
-  data?: unknown;
+  type?: string;
+  decoded?: unknown;
   error?: string;
 }
 
 interface CostResponse {
-  success: boolean;
-  data?: {
-    baseFee: string;
-    resourceFee: string;
-    totalFee: string;
-    feeInXLM: string;
-    breakdown?: {
-      baseFee: string;
-      writeFee: string;
-      refundableFee: string;
-      otherResourceFee: string;
-    };
-    cpuInsns?: string;
-    memBytes?: string;
+  baseFee: string;
+  resourceFee: string;
+  inclusionFee: string;
+  totalStroops: string;
+  totalXlm: string;
+  breakdown?: {
+    cpuFee: string;
+    memoryFee: string;
+    readFee: string;
+    overheadFee: string;
   };
-  error?: string;
+}
+
+function extractRawFootprint(sim: SimulateResponse): RawFootprint {
+  if (sim.rawFootprint) {
+    return {
+      readOnly: sim.rawFootprint.readOnly ?? [],
+      readWrite: sim.rawFootprint.readWrite ?? [],
+    };
+  }
+  return {
+    readOnly: (sim.footprint?.readOnly ?? []).map((e) => e.xdr),
+    readWrite: (sim.footprint?.readWrite ?? []).map((e) => e.xdr),
+  };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Command handlers
 // ─────────────────────────────────────────────────────────────────────────────
 
-async function handleSimulate(
+export async function handleSimulate(
   xdr: string,
   opts: { network: string; json: boolean; baseUrl?: string; apiKey?: string },
 ): Promise<void> {
@@ -247,21 +311,19 @@ async function handleSimulate(
     return;
   }
 
-  if (!result.success || !result.data) {
+  if (!result.success) {
     die(`Simulation error: ${result.error ?? "unknown error"}`);
   }
 
-  const data = result.data;
-
   console.log(
     `\n${c.bold("Simulate")} · network=${c.cyan(opts.network)} · ${
-      data.success ? c.green("✓ success") : c.red("✗ failed")
+      result.success ? c.green("✓ success") : c.red("✗ failed")
     }`,
   );
 
   // Footprint summary
-  if (data.footprintStats) {
-    const s = data.footprintStats;
+  if (result.footprintStats) {
+    const s = result.footprintStats;
     table(
       [
         ["Read-only entries", String(s.readOnlyCount)],
@@ -274,13 +336,13 @@ async function handleSimulate(
   }
 
   // Cost
-  if (data.cost) {
+  if (result.cost) {
     table(
       [
-        ["CPU instructions", Number(data.cost.cpuInsns).toLocaleString()],
-        ["Memory bytes", Number(data.cost.memBytes).toLocaleString()],
-        ...(data.resourceFee
-          ? ([["Resource fee", `${data.resourceFee} stroops`]] as [
+        ["CPU instructions", Number(result.cost.cpuInsns).toLocaleString()],
+        ["Memory bytes", Number(result.cost.memBytes).toLocaleString()],
+        ...(result.resourceFee
+          ? ([["Resource fee", `${result.resourceFee} stroops`]] as [
               string,
               string,
             ][])
@@ -291,23 +353,23 @@ async function handleSimulate(
   }
 
   // Contracts
-  if (data.contracts?.length) {
+  if (result.contracts?.length) {
     table(
-      data.contracts.map((id) => ["Contract", c.cyan(id)]),
+      result.contracts.map((id) => ["Contract", c.cyan(id)]),
       "Contracts Touched",
     );
   }
 
   // Footprint entries
-  if (data.footprint) {
-    footprintSection("Read-only", data.footprint.readOnly);
-    footprintSection("Read-write", data.footprint.readWrite);
+  if (result.footprint) {
+    footprintSection("Read-only", result.footprint.readOnly);
+    footprintSection("Read-write", result.footprint.readWrite);
   }
 
   // Warnings
-  if (data.warnings?.length) {
+  if (result.warnings?.length) {
     console.log(`\n${c.yellow("Warnings")}`);
-    for (const w of data.warnings) {
+    for (const w of result.warnings) {
       console.log(`  ${c.yellow("⚠")} ${w}`);
     }
   }
@@ -315,7 +377,7 @@ async function handleSimulate(
   console.log();
 }
 
-async function handleDiff(
+export async function handleDiff(
   xdr1: string,
   xdr2: string,
   opts: { network: string; json: boolean; baseUrl?: string; apiKey?: string },
@@ -324,10 +386,39 @@ async function handleDiff(
 
   let result: DiffResponse;
   try {
+    const [sim1, sim2] = await Promise.all([
+      request<SimulateResponse>({
+        method: "POST",
+        path: "/api/v1/simulate",
+        body: { xdr: xdr1, network: opts.network },
+        baseUrl: opts.baseUrl,
+        apiKey: opts.apiKey,
+      }),
+      request<SimulateResponse>({
+        method: "POST",
+        path: "/api/v1/simulate",
+        body: { xdr: xdr2, network: opts.network },
+        baseUrl: opts.baseUrl,
+        apiKey: opts.apiKey,
+      }),
+    ]);
+
+    if (!sim1.success) {
+      if (spinner) stopSpinner(spinner);
+      die(`Simulation error for xdr1: ${sim1.error ?? "unknown error"}`);
+    }
+    if (!sim2.success) {
+      if (spinner) stopSpinner(spinner);
+      die(`Simulation error for xdr2: ${sim2.error ?? "unknown error"}`);
+    }
+
+    const before = extractRawFootprint(sim1);
+    const after = extractRawFootprint(sim2);
+
     result = await request<DiffResponse>({
       method: "POST",
       path: "/api/v1/footprint/diff",
-      body: { xdr1, xdr2, network: opts.network },
+      body: { before, after },
       baseUrl: opts.baseUrl,
       apiKey: opts.apiKey,
     });
@@ -357,20 +448,13 @@ async function handleDiff(
     (d.added.readOnly?.length ?? 0) + (d.added.readWrite?.length ?? 0);
   const removedCount =
     (d.removed.readOnly?.length ?? 0) + (d.removed.readWrite?.length ?? 0);
-  const movedCount =
-    (d.moved.toReadOnly?.length ?? 0) + (d.moved.toReadWrite?.length ?? 0);
+  const unchangedCount =
+    (d.unchanged.readOnly?.length ?? 0) + (d.unchanged.readWrite?.length ?? 0);
 
   table([
     ["Added entries", addedCount > 0 ? c.green(`+${addedCount}`) : "0"],
     ["Removed entries", removedCount > 0 ? c.red(`-${removedCount}`) : "0"],
-    ["Moved entries", movedCount > 0 ? c.yellow(`~${movedCount}`) : "0"],
-    [
-      "Unchanged entries",
-      String(
-        (d.unchanged.readOnly?.length ?? 0) +
-          (d.unchanged.readWrite?.length ?? 0),
-      ),
-    ],
+    ["Unchanged entries", String(unchangedCount)],
   ]);
 
   if (addedCount) {
@@ -384,18 +468,11 @@ async function handleDiff(
       d.removed.readWrite ?? [],
     );
   }
-  if (movedCount) {
-    footprintSection(c.yellow("~ Moved → read-only"), d.moved.toReadOnly ?? []);
-    footprintSection(
-      c.yellow("~ Moved → read-write"),
-      d.moved.toReadWrite ?? [],
-    );
-  }
 
   console.log();
 }
 
-async function handleDecode(
+export async function handleDecode(
   xdr: string,
   opts: { type: string; json: boolean; baseUrl?: string; apiKey?: string },
 ): Promise<void> {
@@ -417,15 +494,20 @@ async function handleDecode(
 
   if (spinner) stopSpinner(spinner);
 
-  if (!result.success || !result.data) {
+  if (!result.success || result.decoded === undefined) {
     die(`Decode error: ${result.error ?? "unknown error"}`);
   }
 
+  if (opts.json) {
+    console.log(JSON.stringify(result, null, 2));
+    return;
+  }
+
   // Always output JSON — this command's purpose is to show the decoded structure.
-  console.log(JSON.stringify(result.data, null, 2));
+  console.log(JSON.stringify(result.decoded, null, 2));
 }
 
-async function handleCost(
+export async function handleCost(
   xdr: string,
   opts: { network: string; json: boolean; baseUrl?: string; apiKey?: string },
 ): Promise<void> {
@@ -446,12 +528,12 @@ async function handleCost(
     die(`Request failed: ${(err as Error).message}`);
   }
 
-  if (!simResult.success || !simResult.data?.cost) {
+  if (!simResult.success || !simResult.cost) {
     if (spinner) stopSpinner(spinner);
     die(`Simulation error: ${simResult.error ?? "No cost data returned"}`);
   }
 
-  const { cpuInsns, memBytes } = simResult.data.cost;
+  const { cpuInsns, memBytes } = simResult.cost;
 
   // Then fetch the detailed cost breakdown
   let costResult: CostResponse;
@@ -472,20 +554,10 @@ async function handleCost(
 
   if (opts.json) {
     console.log(
-      JSON.stringify(
-        { simulate: simResult.data, cost: costResult.data },
-        null,
-        2,
-      ),
+      JSON.stringify({ simulate: simResult, cost: costResult }, null, 2),
     );
     return;
   }
-
-  if (!costResult.success || !costResult.data) {
-    die(`Cost error: ${costResult.error ?? "unknown error"}`);
-  }
-
-  const c2 = costResult.data;
 
   console.log(`\n${c.bold("Fee Summary")} · network=${c.cyan(opts.network)}`);
 
@@ -496,21 +568,22 @@ async function handleCost(
 
   table(
     [
-      ["Base fee", `${c2.baseFee} stroops`],
-      ["Resource fee", `${c2.resourceFee} stroops`],
-      ["Total fee", c.bold(`${c2.totalFee} stroops`)],
-      ["Total fee (XLM)", c.green(c2.feeInXLM)],
+      ["Base fee", `${costResult.baseFee} stroops`],
+      ["Inclusion fee", `${costResult.inclusionFee} stroops`],
+      ["Resource fee", `${costResult.resourceFee} stroops`],
+      ["Total fee", c.bold(`${costResult.totalStroops} stroops`)],
+      ["Total fee (XLM)", c.green(costResult.totalXlm)],
     ],
     "Fee Breakdown",
   );
 
-  if (c2.breakdown) {
+  if (costResult.breakdown) {
     table(
       [
-        ["Base fee component", `${c2.breakdown.baseFee} stroops`],
-        ["Write fee", `${c2.breakdown.writeFee} stroops`],
-        ["Refundable fee", `${c2.breakdown.refundableFee} stroops`],
-        ["Other resource fee", `${c2.breakdown.otherResourceFee} stroops`],
+        ["CPU fee", `${costResult.breakdown.cpuFee} stroops`],
+        ["Memory fee", `${costResult.breakdown.memoryFee} stroops`],
+        ["Read fee", `${costResult.breakdown.readFee} stroops`],
+        ["Overhead fee", `${costResult.breakdown.overheadFee} stroops`],
       ],
       "Detailed Breakdown",
     );
@@ -546,97 +619,107 @@ function die(message: string): never {
 // Program definition
 // ─────────────────────────────────────────────────────────────────────────────
 
-const program = new Command();
+export function createProgram(): Command {
+  const program = new Command();
 
-program
-  .name("sfe")
-  .description(
-    "Stellar Footprint Engine CLI — simulate, diff, decode, and cost Soroban transactions",
-  )
-  .version("1.0.0")
-  .option(
-    "--base-url <url>",
-    "Override the service base URL (env: SFE_BASE_URL)",
-  )
-  .option("--api-key <key>", "Override the API key (env: SFE_API_KEY)");
+  program
+    .name("sfe")
+    .description(
+      "Stellar Footprint Engine CLI — simulate, diff, decode, and cost Soroban transactions",
+    )
+    .version(getCliVersion())
+    .option(
+      "--base-url <url>",
+      "Override the service base URL (env: SFE_BASE_URL)",
+    )
+    .option("--api-key <key>", "Override the API key (env: SFE_API_KEY)");
 
-// sfe simulate <xdr>
-program
-  .command("simulate <xdr>")
-  .description(
-    "Simulate a Soroban transaction XDR and display footprint + cost",
-  )
-  .option(
-    "-n, --network <net>",
-    "Stellar network",
-    process.env["SFE_NETWORK"] ?? "testnet",
-  )
-  .option("--json", "Output raw JSON instead of formatted table", false)
-  .action(
-    async (xdr: string, opts: { network: string; json: boolean }, cmd) => {
+  // sfe simulate <xdr>
+  program
+    .command("simulate <xdr>")
+    .description(
+      "Simulate a Soroban transaction XDR and display footprint + cost",
+    )
+    .option(
+      "-n, --network <net>",
+      "Stellar network",
+      process.env["SFE_NETWORK"] ?? "testnet",
+    )
+    .option("--json", "Output raw JSON instead of formatted table", false)
+    .action(
+      async (xdr: string, opts: { network: string; json: boolean }, cmd) => {
+        const parent = cmd.parent as Command;
+        const globalOpts = parent.opts<{ baseUrl?: string; apiKey?: string }>();
+        await handleSimulate(xdr, { ...opts, ...globalOpts });
+      },
+    );
+
+  // sfe diff <xdr1> <xdr2>
+  program
+    .command("diff <xdr1> <xdr2>")
+    .description("Compare footprints of two transaction XDRs")
+    .option(
+      "-n, --network <net>",
+      "Stellar network",
+      process.env["SFE_NETWORK"] ?? "testnet",
+    )
+    .option("--json", "Output raw JSON instead of formatted table", false)
+    .action(
+      async (
+        xdr1: string,
+        xdr2: string,
+        opts: { network: string; json: boolean },
+        cmd,
+      ) => {
+        const parent = cmd.parent as Command;
+        const globalOpts = parent.opts<{ baseUrl?: string; apiKey?: string }>();
+        await handleDiff(xdr1, xdr2, { ...opts, ...globalOpts });
+      },
+    );
+
+  // sfe decode <xdr>
+  program
+    .command("decode <xdr>")
+    .description("Decode an XDR string into human-readable JSON (no RPC call)")
+    .option(
+      "-t, --type <type>",
+      "XDR type hint (transaction, operation, ledger_key, auth_entry)",
+      "transaction",
+    )
+    .option("--json", "Output raw JSON (default for this command)", false)
+    .action(async (xdr: string, opts: { type: string; json: boolean }, cmd) => {
       const parent = cmd.parent as Command;
       const globalOpts = parent.opts<{ baseUrl?: string; apiKey?: string }>();
-      await handleSimulate(xdr, { ...opts, ...globalOpts });
-    },
-  );
+      await handleDecode(xdr, { ...opts, ...globalOpts });
+    });
 
-// sfe diff <xdr1> <xdr2>
-program
-  .command("diff <xdr1> <xdr2>")
-  .description("Compare footprints of two transaction XDRs")
-  .option(
-    "-n, --network <net>",
-    "Stellar network",
-    process.env["SFE_NETWORK"] ?? "testnet",
-  )
-  .option("--json", "Output raw JSON instead of formatted table", false)
-  .action(
-    async (
-      xdr1: string,
-      xdr2: string,
-      opts: { network: string; json: boolean },
-      cmd,
-    ) => {
-      const parent = cmd.parent as Command;
-      const globalOpts = parent.opts<{ baseUrl?: string; apiKey?: string }>();
-      await handleDiff(xdr1, xdr2, { ...opts, ...globalOpts });
-    },
-  );
+  // sfe cost <xdr>
+  program
+    .command("cost <xdr>")
+    .description(
+      "Simulate a transaction and display detailed fee/cost breakdown",
+    )
+    .option(
+      "-n, --network <net>",
+      "Stellar network",
+      process.env["SFE_NETWORK"] ?? "testnet",
+    )
+    .option("--json", "Output raw JSON instead of formatted table", false)
+    .action(
+      async (xdr: string, opts: { network: string; json: boolean }, cmd) => {
+        const parent = cmd.parent as Command;
+        const globalOpts = parent.opts<{ baseUrl?: string; apiKey?: string }>();
+        await handleCost(xdr, { ...opts, ...globalOpts });
+      },
+    );
 
-// sfe decode <xdr>
-program
-  .command("decode <xdr>")
-  .description("Decode an XDR string into human-readable JSON (no RPC call)")
-  .option(
-    "-t, --type <type>",
-    "XDR type hint (e.g. TransactionEnvelope, LedgerKey)",
-    "TransactionEnvelope",
-  )
-  .option("--json", "Output raw JSON (default for this command)", false)
-  .action(async (xdr: string, opts: { type: string; json: boolean }, cmd) => {
-    const parent = cmd.parent as Command;
-    const globalOpts = parent.opts<{ baseUrl?: string; apiKey?: string }>();
-    await handleDecode(xdr, { ...opts, ...globalOpts });
-  });
+  return program;
+}
 
-// sfe cost <xdr>
-program
-  .command("cost <xdr>")
-  .description("Simulate a transaction and display detailed fee/cost breakdown")
-  .option(
-    "-n, --network <net>",
-    "Stellar network",
-    process.env["SFE_NETWORK"] ?? "testnet",
-  )
-  .option("--json", "Output raw JSON instead of formatted table", false)
-  .action(
-    async (xdr: string, opts: { network: string; json: boolean }, cmd) => {
-      const parent = cmd.parent as Command;
-      const globalOpts = parent.opts<{ baseUrl?: string; apiKey?: string }>();
-      await handleCost(xdr, { ...opts, ...globalOpts });
-    },
-  );
-
-program.parseAsync(process.argv).catch((err: Error) => {
-  die(err.message);
-});
+if (require.main === module) {
+  createProgram()
+    .parseAsync(process.argv)
+    .catch((err: Error) => {
+      die(err.message);
+    });
+}
