@@ -195,13 +195,39 @@ app.use((_req, res, next) => {
  * Brotli-compressed. Otherwise falls through to the gzip middleware.
  * Health endpoints bypass compression entirely.
  */
+const SSE_STREAM_PATH = "/api/v1/simulate/batch/stream";
+
+function isSseRequest(req: Request): boolean {
+  return req.path === SSE_STREAM_PATH;
+}
+
+function isEventStreamResponse(res: Response): boolean {
+  const contentType = res.getHeader("Content-Type");
+  return (
+    typeof contentType === "string" &&
+    contentType.toLowerCase().includes("text/event-stream")
+  );
+}
+
+function appendVary(res: Response, value: string): void {
+  const existing = res.getHeader("Vary");
+  const varyValues = new Set(
+    (Array.isArray(existing) ? existing : existing ? [String(existing)] : [])
+      .flatMap((v) => String(v).split(","))
+      .map((v) => v.trim())
+      .filter(Boolean),
+  );
+  varyValues.add(value);
+  res.setHeader("Vary", Array.from(varyValues).join(", "));
+}
+
 function brotliMiddleware(
   req: Request,
   res: Response,
   next: NextFunction,
 ): void {
-  // Skip health endpoints
-  if (req.path.startsWith("/api/v1/health")) {
+  // Skip health endpoints and SSE streams
+  if (req.path.startsWith("/api/v1/health") || isSseRequest(req)) {
     next();
     return;
   }
@@ -219,6 +245,13 @@ function brotliMiddleware(
   let headersSent = false;
 
   const finalize = (body: Buffer) => {
+    if (isEventStreamResponse(res)) {
+      // Never buffer SSE responses
+      originalWrite(body);
+      originalEnd();
+      return;
+    }
+
     if (body.length < COMPRESSION_THRESHOLD) {
       // Below threshold — send uncompressed
       originalWrite(body);
@@ -239,6 +272,7 @@ function brotliMiddleware(
       const result = Buffer.concat(compressed);
       res.setHeader("Content-Encoding", "br");
       res.removeHeader("Content-Length");
+      appendVary(res, "Accept-Encoding");
       originalWrite(result);
       originalEnd();
     });
@@ -311,11 +345,43 @@ function brotliMiddleware(
 app.use(brotliMiddleware);
 const gzipCompression = compression({ threshold: COMPRESSION_THRESHOLD });
 app.use((req, res, next) => {
+  if (isSseRequest(req)) {
+    next();
+    return;
+  }
   const acceptEncoding = (req.headers["accept-encoding"] as string) ?? "";
   if (acceptEncoding.includes("br") && !req.path.startsWith("/api/v1/health")) {
     next();
     return;
   }
+  const originalSetHeader = res.setHeader.bind(res);
+  res.setHeader = function (
+    name: string,
+    value: number | string | readonly string[],
+  ): Response {
+    const result = originalSetHeader(name, value);
+    if (
+      name.toLowerCase() === "content-type" &&
+      typeof value === "string" &&
+      value.toLowerCase().includes("text/event-stream")
+    ) {
+      // SSE responses must not be compressed
+      res.removeHeader("Content-Encoding");
+    }
+    return result;
+  } as typeof res.setHeader;
+  const originalWriteHead = res.writeHead.bind(res);
+  res.writeHead = function (
+    ...args: Parameters<typeof res.writeHead>
+  ): Response {
+    const result = originalWriteHead(...args);
+    if (isEventStreamResponse(res)) {
+      res.removeHeader("Content-Encoding");
+    } else if (res.getHeader("Content-Encoding")) {
+      appendVary(res, "Accept-Encoding");
+    }
+    return result;
+  } as typeof res.writeHead;
   gzipCompression(req, res, next);
 });
 
@@ -329,7 +395,8 @@ const DEFAULT_BODY_LIMIT = "250kb";
 const batchJsonParser = express.json({ limit: BATCH_BODY_LIMIT });
 const defaultJsonParser = express.json({ limit: DEFAULT_BODY_LIMIT });
 
-const BATCH_ROUTE_PATTERN = /^\/api\/v1\/(simulate\/batch|batch)(\/|$)/i;
+const BATCH_ROUTE_PATTERN =
+  /^\/api\/v1\/(simulate\/batch|decode\/batch|batch)(\/|$)/i;
 
 app.use((req, res, next) => {
   if (BATCH_ROUTE_PATTERN.test(req.path)) {
@@ -435,8 +502,8 @@ app.get("/metrics", async (_req, res) => {
 app.use("/api/v1", apiKeyAuth, routes);
 
 app.use("/api/*path", (req, res) => {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const _p = ((req.params as any)["0"] ?? (req.params as any)["path"]) || "";
+  const rawPath = req.params.path;
+  const _p = Array.isArray(rawPath) ? rawPath.join("/") : (rawPath ?? "");
   res.redirect(
     308,
     `/api/v1/${_p}${req.url.includes("?") ? req.url.slice(req.url.indexOf("?")) : ""}`,
@@ -519,7 +586,11 @@ if (require.main === module) {
       }
 
       try {
-        await Promise.allSettled([closeCache(), closeCounterStore()]);
+        await Promise.allSettled([
+          closeCache(),
+          closeCounterStore(),
+          shutdownTracing(),
+        ]);
         logger.info("Redis connections closed, exiting");
       } catch (cleanupErr) {
         logger.error({ err: cleanupErr }, "Error during shutdown cleanup");
