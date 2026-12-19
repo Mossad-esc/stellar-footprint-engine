@@ -1,12 +1,20 @@
 import { Router } from "express";
 
 import {
+  simulateRateLimiter,
+  decodeRateLimiter,
+  feeRateLimiter,
+  retryRateLimiter,
+  requireScope,
+} from "../middleware/rateLimiter";
+import {
   health,
   liveness,
   readiness,
   simulate,
   simulateBatch,
   getSimulationJob,
+  retrySimulationJob,
   footprintDiffController,
   validate,
   networkStatus,
@@ -20,11 +28,6 @@ import {
   simulateDryRun,
   getSimulateHistory,
 } from "./controllers";
-import {
-  simulateRateLimiter,
-  decodeRateLimiter,
-  feeRateLimiter,
-} from "../middleware/rateLimiter";
 
 const router = Router();
 
@@ -51,6 +54,14 @@ router.get("/simulate/history", getSimulateHistory);
 
 // GET /simulate/jobs/:jobId — inspect async webhook simulation delivery status
 router.get("/simulate/jobs/:jobId", getSimulationJob);
+
+// POST /simulate/jobs/:jobId/retry — retry a failed webhook simulation job
+router.post(
+  "/simulate/jobs/:jobId/retry",
+  retryRateLimiter,
+  requireScope("webhook:retry"),
+  retrySimulationJob,
+);
 
 // POST /simulate/batch — accepts { transactions: [{ xdr }], network } and returns array of results
 router.post("/simulate/batch", simulateBatch);

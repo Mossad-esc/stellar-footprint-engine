@@ -1,3 +1,5 @@
+import crypto from "crypto";
+import fs from "fs";
 import path from "path";
 
 import { Network } from "@config/stellar";
@@ -29,6 +31,7 @@ import { AppError } from "@utils/AppError";
 import { rpcCircuitBreaker } from "@utils/circuitBreaker";
 import { validateXdrInput } from "@utils/validateXdrInput";
 import { Request, Response, NextFunction } from "express";
+import * as YAML from "yaml";
 
 import { version } from "../../package.json";
 import { env } from "../config/env";
@@ -42,6 +45,7 @@ import {
   getErrorCodeByMessage,
 } from "../constants";
 import { ResponseEnvelope } from "../types";
+import { validateBody, FootprintDiffBodySchema } from "./schemas";
 
 export function supportedNetworks(_req: Request, res: Response): void {
   const networks: string[] = [];
@@ -77,20 +81,24 @@ export async function readiness(
   try {
     const checks: Record<string, { status: string; details?: unknown }> = {};
 
-    // Check Redis/Cache
+    // Check Redis/Cache — use a unique per-probe key to avoid concurrent-probe collisions
+    let cacheDegraded = false;
     try {
       const cache = getCache();
-      const testKey = "__health_check__";
+      const testKey = `__health_check__:${crypto.randomUUID()}`;
       const testValue = Date.now().toString();
       await cache.set(testKey, testValue, 5000);
       const retrieved = await cache.get<string>(testKey);
       await cache.delete(testKey);
 
+      const cacheHealthy = retrieved === testValue;
+      cacheDegraded = !cacheHealthy;
       checks.cache = {
-        status: retrieved === testValue ? "healthy" : "unhealthy",
+        status: cacheHealthy ? "healthy" : "unhealthy",
         details: { backend: cache.backend },
       };
     } catch (err) {
+      cacheDegraded = true;
       checks.cache = {
         status: "unhealthy",
         details: { error: (err as Error).message },
@@ -108,10 +116,19 @@ export async function readiness(
     const allHealthy = Object.values(checks).every(
       (check) => check.status === "healthy",
     );
+    const anyDegraded =
+      cacheDegraded && checks.rpcCircuitBreaker.status === "healthy";
 
     if (allHealthy) {
       res.status(HTTP_STATUS.OK).json({
         status: "ready",
+        checks,
+        timestamp: new Date().toISOString(),
+      });
+    } else if (anyDegraded) {
+      // Cache is degraded but RPC is healthy — service is functional via fallback
+      res.status(HTTP_STATUS.OK).json({
+        status: "degraded",
         checks,
         timestamp: new Date().toISOString(),
       });
@@ -453,37 +470,9 @@ export async function footprintDiffController(
   res: Response,
   next: NextFunction,
 ): Promise<void> {
-  const { before, after } = req.body as {
-    before?: FootprintInput;
-    after?: FootprintInput;
-  };
+  if (!validateBody(FootprintDiffBodySchema, req, res)) return;
 
-  if (!before || !after) {
-    return next(
-      new AppError(
-        "Missing required fields: before and after",
-        HTTP_STATUS.BAD_REQUEST,
-      ),
-    );
-  }
-
-  if (!Array.isArray(before.readOnly) || !Array.isArray(before.readWrite)) {
-    return next(
-      new AppError(
-        "Invalid before footprint: readOnly and readWrite must be arrays",
-        HTTP_STATUS.BAD_REQUEST,
-      ),
-    );
-  }
-
-  if (!Array.isArray(after.readOnly) || !Array.isArray(after.readWrite)) {
-    return next(
-      new AppError(
-        "Invalid after footprint: readOnly and readWrite must be arrays",
-        HTTP_STATUS.BAD_REQUEST,
-      ),
-    );
-  }
+  const { before, after } = req.body;
 
   try {
     const diff = footprintDiff(before, after);
@@ -873,11 +862,16 @@ export async function costBreakdownController(
   }
 }
 
-export function openApiSpec(req: Request, res: Response): void {
-  const fs = require("fs") as typeof import("fs");
-  const YAML = require("yaml") as { parse: (s: string) => unknown };
-  const specPath = path.join(__dirname, "..", "..", "openapi.yaml");
-  if (!fs.existsSync(specPath)) {
+// ---------------------------------------------------------------------------
+// Issue #294 — Memoized OpenAPI spec: 0 fs reads after first load in production;
+// re-read only when mtime changes in non-production environments.
+// ---------------------------------------------------------------------------
+
+let _openApiCache: { json: unknown; mtime: number } | null = null;
+const _openApiSpecPath = path.join(__dirname, "..", "..", "openapi.yaml");
+
+export function openApiSpec(_req: Request, res: Response): void {
+  if (!fs.existsSync(_openApiSpecPath)) {
     res.status(404).json({
       success: false,
       error: "OpenAPI spec not found",
@@ -885,7 +879,23 @@ export function openApiSpec(req: Request, res: Response): void {
     });
     return;
   }
-  res.json(YAML.parse(fs.readFileSync(specPath, "utf8")));
+
+  if (env.NODE_ENV === "production") {
+    // In production: cache forever after first load — no further fs reads.
+    if (!_openApiCache) {
+      const raw = fs.readFileSync(_openApiSpecPath, "utf8");
+      _openApiCache = { json: YAML.parse(raw), mtime: 0 };
+    }
+  } else {
+    // In non-production: invalidate when the file's mtime changes.
+    const mtime = fs.statSync(_openApiSpecPath).mtimeMs;
+    if (!_openApiCache || _openApiCache.mtime !== mtime) {
+      const raw = fs.readFileSync(_openApiSpecPath, "utf8");
+      _openApiCache = { json: YAML.parse(raw), mtime };
+    }
+  }
+
+  res.json(_openApiCache.json);
 }
 
 // ---------------------------------------------------------------------------
@@ -1002,9 +1012,59 @@ export function getSimulationJob(
     return next(new AppError("Webhook job not found", HTTP_STATUS.NOT_FOUND));
   }
 
+  // Redact query parameters and userinfo from webhookUrl before returning.
+  let safeWebhookUrl: string = job.webhookUrl;
+  try {
+    const parsed = new URL(job.webhookUrl);
+    // Remove credentials
+    parsed.username = "";
+    parsed.password = "";
+    // Replace query string with a placeholder if present
+    if (parsed.search) {
+      parsed.search = "?[redacted]";
+    }
+    safeWebhookUrl = parsed.toString();
+  } catch {
+    // If URL parsing fails, omit the value entirely
+    safeWebhookUrl = "[redacted]";
+  }
+
   const response: ResponseEnvelope = {
     success: true,
-    data: job,
+    data: { ...job, webhookUrl: safeWebhookUrl },
   };
   res.status(HTTP_STATUS.OK).json(response);
+}
+
+export async function retrySimulationJob(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  const { jobId } = req.params as { jobId?: string };
+
+  if (!jobId) {
+    return next(new AppError("Webhook job not found", HTTP_STATUS.NOT_FOUND));
+  }
+
+  const job = getJob(jobId);
+  if (!job) {
+    return next(new AppError("Webhook job not found", HTTP_STATUS.NOT_FOUND));
+  }
+
+  if (job.status !== "failed") {
+    return next(
+      new AppError("Only failed jobs can be retried", HTTP_STATUS.BAD_REQUEST),
+    );
+  }
+
+  // Reset to pending so the caller knows a retry was accepted
+  job.status = "pending";
+  job.completedAt = undefined;
+
+  res.status(HTTP_STATUS.ACCEPTED).json({
+    accepted: true,
+    jobId: job.jobId,
+    status: "pending",
+  });
 }
