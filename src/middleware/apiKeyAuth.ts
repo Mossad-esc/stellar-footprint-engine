@@ -250,10 +250,9 @@ export function apiKeyAuth(
     return;
   }
 
-  // Keys supplied via X-Admin-Key are always granted the admin scope
-  req.apiKeyScopes = isAdminKeyHeader(req)
-    ? Array.from(new Set([...matched.scopes, "admin"]))
-    : matched.scopes;
+  // Scopes are derived strictly from the matched configured key.
+  // Presence of an X-Admin-Key header never elevates privileges.
+  req.apiKeyScopes = matched.scopes;
   next();
 }
 

@@ -148,28 +148,39 @@ interface RedisLike {
 // ---------------------------------------------------------------------------
 
 let cachedRedis: RedisLike | null | undefined;
+let fallbackWarned = false;
 
 function resolveRedis(): RedisLike | null {
   if (cachedRedis !== undefined) {
     return cachedRedis;
   }
   try {
-    // Lazily require to avoid a hard dependency / circular imports.
-
-    const mod = require("../config/redis");
-    const candidate =
-      mod?.redisClient ?? mod?.redis ?? mod?.default ?? mod?.client ?? null;
+    const candidate = getRedisClient();
     cachedRedis =
-      candidate && typeof candidate.eval === "function" ? candidate : null;
+      candidate && typeof candidate.eval === "function"
+        ? (candidate as unknown as RedisLike)
+        : null;
   } catch {
     cachedRedis = null;
   }
   return cachedRedis ?? null;
 }
 
+function warnFallbackOnce(reason: string): void {
+  if (fallbackWarned) {
+    return;
+  }
+  fallbackWarned = true;
+  logger.warn(
+    `Rate limiter falling back to in-memory token buckets (${reason}). ` +
+      "Distributed rate limiting across replicas is disabled.",
+  );
+}
+
 /** Test hook: override the resolved Redis client (pass null to force fallback). */
 export function __setRedisClientForTests(client: RedisLike | null): void {
   cachedRedis = client;
+  fallbackWarned = false;
 }
 
 // ---------------------------------------------------------------------------
@@ -358,6 +369,9 @@ export async function consumeToken(
       );
       metrics.recordRateLimiterFallback?.();
     }
+  } else {
+    warnFallbackOnce("no Redis client configured");
+    rateLimiterFallbackTotal.inc({ reason: "no_redis_client" });
   }
   return consumeMemory(key, config, nowMs, cost);
 }
