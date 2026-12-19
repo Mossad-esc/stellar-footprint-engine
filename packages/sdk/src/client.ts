@@ -8,8 +8,10 @@ import type {
   EstimateFeeOptions,
   EstimateFeeRequest,
   FeeEstimate,
+  FeeOperationType,
   FootprintDiffResult,
   FootprintInput,
+  Network,
   ResponseEnvelope,
   SimulateOptions,
   SimulateResult,
@@ -138,6 +140,8 @@ export class StellarFootprintClient {
 
   /**
    * Estimate transaction fees from an XDR or explicit resource/footprint options.
+   * When estimating an `"invoke"` operation from an XDR without `cpuInsns` and
+   * `memBytes`, the SDK simulates the XDR first to populate resource usage.
    */
   public async estimateFee(
     xdr: string,
@@ -148,10 +152,39 @@ export class StellarFootprintClient {
     xdrOrRequest: string | EstimateFeeRequest,
     options: EstimateFeeOptions = {},
   ): Promise<FeeEstimate> {
-    const payload: EstimateFeeRequest =
+    const payload: Record<string, unknown> =
       typeof xdrOrRequest === "string"
         ? { xdr: xdrOrRequest, ...options }
-        : xdrOrRequest;
+        : { ...xdrOrRequest };
+
+    const operationType = payload.operationType as
+      | FeeOperationType
+      | undefined;
+    const isMaintenance =
+      operationType === "restore" || operationType === "extend";
+
+    if (!isMaintenance && (!payload.cpuInsns || !payload.memBytes)) {
+      if (typeof payload.xdr !== "string" || payload.xdr.length === 0) {
+        throw new StellarFootprintError(
+          "Invoke fee estimation requires cpuInsns and memBytes, or a transaction xdr to simulate",
+        );
+      }
+
+      const sim = await this.simulate(payload.xdr, {
+        network: payload.network as Network | undefined,
+      });
+
+      if (!sim.cost?.cpuInsns || !sim.cost?.memBytes) {
+        throw new StellarFootprintError(
+          sim.error ??
+            "Unable to extract cpuInsns and memBytes from transaction XDR simulation",
+          { code: sim.code, details: sim },
+        );
+      }
+
+      payload.cpuInsns = sim.cost.cpuInsns;
+      payload.memBytes = sim.cost.memBytes;
+    }
 
     return this.request<FeeEstimate>("/estimate-fee", {
       method: "POST",
@@ -166,8 +199,23 @@ export class StellarFootprintClient {
   public async diffFootprints(
     xdrA: string | FootprintInput,
     xdrB: string | FootprintInput,
+    options: DiffFootprintsOptions & { format: "markdown" },
+  ): Promise<string>;
+  public async diffFootprints(
+    xdrA: string | FootprintInput,
+    xdrB: string | FootprintInput,
+    options?: DiffFootprintsOptions & { format?: "json" },
+  ): Promise<FootprintDiffResult>;
+  public async diffFootprints(
+    xdrA: string | FootprintInput,
+    xdrB: string | FootprintInput,
+    options: DiffFootprintsOptions,
+  ): Promise<FootprintDiffResult | string>;
+  public async diffFootprints(
+    xdrA: string | FootprintInput,
+    xdrB: string | FootprintInput,
     options: DiffFootprintsOptions = {},
-  ): Promise<FootprintDiffResult> {
+  ): Promise<FootprintDiffResult | string> {
     const [before, after] = await Promise.all([
       this.resolveFootprintInput(xdrA, options),
       this.resolveFootprintInput(xdrB, options),
@@ -175,11 +223,15 @@ export class StellarFootprintClient {
 
     const query = options.format === "markdown" ? "?format=markdown" : "";
     const response = await this.request<
-      ResponseEnvelope<FootprintDiffResult> | FootprintDiffResult
+      ResponseEnvelope<FootprintDiffResult> | FootprintDiffResult | string
     >(`/footprint/diff${query}`, {
       method: "POST",
       body: { before, after },
     });
+
+    if (typeof response === "string") {
+      return response;
+    }
 
     if (
       typeof response === "object" &&

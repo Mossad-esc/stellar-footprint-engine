@@ -148,3 +148,81 @@ async def test_async_api_key_forwarded():
     assert route.called
     request = route.calls[0].request
     assert request.headers.get("x-api-key") == "async-key"
+
+
+@respx.mock
+async def test_async_simulate_forwards_extended_options():
+    import json
+
+    route = respx.post(f"{BASE}/api/v1/simulate").mock(
+        return_value=httpx.Response(
+            202,
+            json={"success": True, "accepted": True, "jobId": "job-99", "status": "pending"},
+        )
+    )
+
+    async with AsyncStellarFootprintClient(base_url=BASE) as client:
+        result = await client.simulate(
+            xdr="AAABBB",
+            webhook_url="https://hooks.example.com/async",
+            ledger_sequence=654321,
+            dry_run=False,
+            max_ledger_age=5,
+        )
+
+    assert result.job_id == "job-99"
+    request = route.calls[0].request
+    assert request.url.params.get("maxLedgerAge") == "5"
+    sent = json.loads(request.content)
+    assert sent["webhookUrl"] == "https://hooks.example.com/async"
+    assert sent["ledgerSequence"] == 654321
+    assert sent["dryRun"] is False
+
+
+@respx.mock
+async def test_async_health_503_and_connection_error():
+    respx.get(f"{BASE}/api/v1/health").mock(
+        return_value=httpx.Response(
+            503,
+            json={"status": "not ready", "checks": {"rpc": {"status": "unhealthy"}}},
+        )
+    )
+
+    async with AsyncStellarFootprintClient(base_url=BASE) as client:
+        with pytest.raises(ServiceError) as exc_info:
+            await client.health()
+
+    assert exc_info.value.status_code == 503
+    assert exc_info.value.body["checks"]["rpc"]["status"] == "unhealthy"
+
+    respx.get(f"{BASE}/api/v1/health").mock(
+        side_effect=httpx.ConnectError("refused")
+    )
+
+    async with AsyncStellarFootprintClient(base_url=BASE) as client:
+        with pytest.raises(StellarFootprintError):
+            await client.health()
+
+
+@respx.mock
+async def test_async_rfc7807_429_and_304():
+    respx.post(f"{BASE}/api/v1/simulate").mock(
+        return_value=httpx.Response(
+            429,
+            headers={"Content-Type": "application/problem+json", "Retry-After": "30"},
+            json={"title": "Too Many Requests", "detail": "Slow down", "code": "RATE_LIMIT"},
+        )
+    )
+
+    async with AsyncStellarFootprintClient(base_url=BASE) as client:
+        with pytest.raises(ServiceError) as exc_info:
+            await client.simulate(xdr="AAABBB")
+
+    assert exc_info.value.retry_after == 30
+    assert exc_info.value.code == "RATE_LIMIT"
+    assert "Slow down" in str(exc_info.value)
+
+    respx.get(f"{BASE}/api/v1/decode").mock(return_value=httpx.Response(304))
+
+    async with AsyncStellarFootprintClient(base_url=BASE) as client:
+        assert await client.decode(xdr="AAABBB") is None

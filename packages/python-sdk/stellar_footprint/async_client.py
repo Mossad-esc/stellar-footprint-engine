@@ -24,7 +24,8 @@ from typing import Any, Dict, Optional
 
 import httpx
 
-from .exceptions import StellarFootprintError, ServiceError
+from ._common import build_headers, build_simulate_request, unwrap_response
+from .exceptions import StellarFootprintError
 from .models import (
     FeeEstimate,
     FootprintDiff,
@@ -94,20 +95,32 @@ class AsyncStellarFootprintClient:
         self,
         xdr: str,
         network: Optional[Network] = None,
+        webhook_url: Optional[str] = None,
+        ledger_sequence: Optional[int] = None,
+        dry_run: Optional[bool] = None,
+        max_ledger_age: Optional[int] = None,
     ) -> SimulationResult:
         """
         Simulate a Soroban transaction XDR asynchronously.
 
         Parameters
         ----------
-        xdr:    Base64-encoded Soroban transaction XDR envelope.
-        network: Network override (defaults to the client's ``network``).
+        xdr:             Base64-encoded Soroban transaction XDR envelope.
+        network:         Network override (defaults to the client's ``network``).
+        webhook_url:     Optional HTTPS callback URL for async simulation delivery.
+        ledger_sequence: Optional ledger sequence for reproducible simulation.
+        dry_run:         If true, performs a local dry-run without calling RPC.
+        max_ledger_age:  Optional maximum ledger drift for cached simulations.
         """
-        payload: Dict[str, Any] = {
-            "xdr": xdr,
-            "network": (network or self.network).value,
-        }
-        data = await self._post("/api/v1/simulate", payload)
+        payload, params = build_simulate_request(
+            xdr=xdr,
+            network=network or self.network,
+            webhook_url=webhook_url,
+            ledger_sequence=ledger_sequence,
+            dry_run=dry_run,
+            max_ledger_age=max_ledger_age,
+        )
+        data = await self._post("/api/v1/simulate", payload, params=params)
         return SimulationResult.model_validate(data)
 
     async def estimate_fee(
@@ -170,26 +183,28 @@ class AsyncStellarFootprintClient:
 
     async def health(self) -> Dict[str, Any]:
         """Return the service health status."""
-        try:
-            resp = await self._client.get("/api/v1/health")
-        except httpx.RequestError as exc:
-            raise StellarFootprintError(f"HTTP request failed: {exc}") from exc
-        resp.raise_for_status()
-        return resp.json()  # type: ignore[no-any-return]
+        return await self._get("/api/v1/health", {})  # type: ignore[no-any-return]
 
     # ──────────────────────────────────────────────────────────────────────────
     # Internal helpers
     # ──────────────────────────────────────────────────────────────────────────
 
     def _build_headers(self) -> Dict[str, str]:
-        headers: Dict[str, str] = {"Content-Type": "application/json"}
-        if self._api_key:
-            headers["x-api-key"] = self._api_key
-        return headers
+        return build_headers(self._api_key)
 
-    async def _post(self, path: str, payload: Dict[str, Any]) -> Any:
+    async def _post(
+        self,
+        path: str,
+        payload: Dict[str, Any],
+        params: Optional[Dict[str, str]] = None,
+    ) -> Any:
         try:
-            resp = await self._client.post(path, json=payload)
+            resp = await self._client.post(
+                path,
+                json=payload,
+                params=params,
+                headers={"Content-Type": "application/json"},
+            )
         except httpx.RequestError as exc:
             raise StellarFootprintError(f"HTTP request failed: {exc}") from exc
         return self._unwrap(resp)
@@ -203,28 +218,4 @@ class AsyncStellarFootprintClient:
 
     @staticmethod
     def _unwrap(resp: httpx.Response) -> Any:
-        try:
-            body = resp.json()
-        except Exception as exc:
-            raise StellarFootprintError(
-                f"Non-JSON response ({resp.status_code}): {resp.text[:200]}"
-            ) from exc
-
-        if resp.status_code >= 400:
-            error_msg = (
-                body.get("error")
-                or body.get("message")
-                or f"HTTP {resp.status_code}"
-            ) if isinstance(body, dict) else f"HTTP {resp.status_code}"
-            raise ServiceError(error_msg, status_code=resp.status_code, body=body)
-
-        if isinstance(body, dict) and "data" in body:
-            if not body.get("success", True):
-                raise ServiceError(
-                    body.get("error") or "Service returned success=false",
-                    status_code=resp.status_code,
-                    body=body,
-                )
-            return body["data"]
-
-        return body
+        return unwrap_response(resp)
