@@ -6,6 +6,13 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   ci:
     runs-on: ubuntu-latest
@@ -26,19 +33,6 @@ jobs:
         with:
           node-version: ${{ matrix.node-version }}
           cache: pnpm
-
-      - name: Get pnpm store directory
-        id: pnpm-cache
-        shell: bash
-        run: echo "STORE_PATH=$(pnpm store path)" >> $GITHUB_OUTPUT
-
-      - name: Cache pnpm store per Node.js version
-        uses: actions/cache@v4
-        with:
-          path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}
-          key: ${{ runner.os }}-node-${{ matrix.node-version }}-pnpm-${{ hashFiles('**/pnpm-lock.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-node-${{ matrix.node-version }}-pnpm-
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -61,13 +55,19 @@ jobs:
           PORT=3000 NODE_ENV=test node -r tsconfig-paths/register dist/index.js &
           SERVER_PID=$!
           trap "kill $SERVER_PID 2>/dev/null || true" EXIT
+          READY=false
           for i in $(seq 1 30); do
             if curl -sf http://localhost:3000/api/v1/health/live > /dev/null; then
+              READY=true
               break
             fi
             sleep 1
           done
-          cd docs/bruno && npx --yes @usebruno/cli run --env local
+          if [ "$READY" != "true" ]; then
+            echo "Server failed to become ready within 30s"
+            exit 1
+          fi
+          cd docs/bruno && npx --yes @usebruno/cli@1.40.0 run --env local
 
   helm:
     runs-on: ubuntu-latest
@@ -108,3 +108,28 @@ jobs:
 
       - name: Validate rendered manifests (ingress + Redis)
         run: /tmp/kubeconform -summary -ignore-missing-schemas /tmp/rendered-extras.yaml
+
+      - name: Validate raw Kubernetes manifests
+        run: /tmp/kubeconform -strict -summary -ignore-missing-schemas k8s/*.yaml
+
+  docker:
+    name: Docker Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Docker image
+        run: docker build -t stellar-footprint-service:ci .
+
+  alerts:
+    name: Prometheus Alert Rules
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Test Prometheus alert rules
+        run: |
+          docker run --rm --entrypoint promtool \
+            -v "${{ github.workspace }}/monitoring/prometheus:/etc/prometheus:ro" \
+            prom/prometheus:v2.55.1 \
+            test rules /etc/prometheus/alerts.test.yml
