@@ -189,14 +189,12 @@ const rpcHedgedRequestsTotal = new client.Counter({
   registers: [register],
 });
 
-const ALLOWED_NETWORKS = new Set([
-  "mainnet",
-  "testnet",
-  "futurenet",
-  "standalone",
-]);
-
-export type CacheTier = "memory" | "redis";
+// Rate limiter fallback metric (#327)
+const rateLimiterFallbackTotal = new client.Counter({
+  name: "rate_limiter_fallback_total",
+  help: "Total number of times the rate limiter fell back due to Redis or store errors",
+  registers: [register],
+});
 
 // Middleware to track HTTP metrics
 export function metricsMiddleware(
@@ -357,6 +355,10 @@ export const metrics = {
    */
   recordHedgedRequest: (result: "dispatched" | "won") => {
     rpcHedgedRequestsTotal.inc({ result });
+  },
+
+  recordRateLimiterFallback: () => {
+    rateLimiterFallbackTotal.inc();
   },
 
   getMetrics: async (): Promise<string> => {
