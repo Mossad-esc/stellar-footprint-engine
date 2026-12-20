@@ -31,6 +31,8 @@ Thumbs.db
 # Test snapshots / artifacts
 apps/contracts/*/test_snapshots/
 proptest-regressions/
+**/__snapshots__/
+*.snap
 
 # Issue #296–#299 housekeeping: local test-snapshot scratch dirs
 testsnapshot/

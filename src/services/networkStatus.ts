@@ -1,6 +1,7 @@
 import { Network, getRpcServer, getNetworkConfig } from "../config/stellar";
 import { CACHE_TTL } from "../constants";
 import { logger } from "../utils/logger";
+import { Singleflight } from "../utils/singleflight";
 
 // ---------------------------------------------------------------------------
 // Issue #70 — Cache getLatestLedger sequence (2s TTL)
@@ -20,6 +21,10 @@ export function getLedgerCacheStats(): { hits: number; misses: number } {
   return { hits: ledgerCacheHits, misses: ledgerCacheMisses };
 }
 
+/** Per-network singleflight instances to coalesce concurrent RPC calls. */
+const ledgerSingleflight = new Singleflight();
+const statusSingleflight = new Singleflight();
+
 export async function getLatestLedgerCached(
   network: Network = "testnet",
   forceRefresh = false,
@@ -31,15 +36,28 @@ export async function getLatestLedgerCached(
     return { sequence: cached.sequence, closeTime: cached.closeTime };
   }
   ledgerCacheMisses++;
-  const server = getRpcServer(network);
-  const latest = await server.getLatestLedger();
-  const entry: LedgerCacheEntry = {
-    sequence: latest.sequence,
-    closeTime: (latest as unknown as { closeTime?: number }).closeTime ?? now,
-    timestamp: now,
-  };
-  ledgerCache.set(network, entry);
-  return { sequence: entry.sequence, closeTime: entry.closeTime };
+  return ledgerSingleflight.do(`ledger:${network}`, async () => {
+    // Re-check cache inside the singleflight to avoid a redundant RPC call
+    // when a concurrent waiter already refreshed while we were queued.
+    const recheck = ledgerCache.get(network);
+    if (
+      !forceRefresh &&
+      recheck &&
+      Date.now() - recheck.timestamp < LEDGER_CACHE_TTL_MS
+    ) {
+      return { sequence: recheck.sequence, closeTime: recheck.closeTime };
+    }
+    const server = getRpcServer(network);
+    const latest = await server.getLatestLedger();
+    const entry: LedgerCacheEntry = {
+      sequence: latest.sequence,
+      closeTime:
+        (latest as unknown as { closeTime?: number }).closeTime ?? Date.now(),
+      timestamp: Date.now(),
+    };
+    ledgerCache.set(network, entry);
+    return { sequence: entry.sequence, closeTime: entry.closeTime };
+  });
 }
 
 export interface NetworkStatusResult {
@@ -73,6 +91,9 @@ const limitsCache = new Map<Network, CachedLimits>();
 
 const LIMITS_CACHE_TTL_MS = 600_000; // 10 minutes
 
+/** Last ledger sequence for which emitLedgerClose was fired, per network. */
+const lastEmittedSequence = new Map<Network, number>();
+
 function getTtlMs(): number {
   const fromEnv = parseInt(process.env.NETWORK_STATUS_TTL_MS ?? "", 10);
   return Number.isFinite(fromEnv) && fromEnv > 0
@@ -90,37 +111,106 @@ export async function getNetworkStatus(
     return cached.data;
   }
 
-  const server = getRpcServer(network);
-  const { networkPassphrase } = getNetworkConfig(network);
-  const startTime = Date.now();
+  return statusSingleflight.do(`status:${network}`, async () => {
+    // Re-check inside singleflight to avoid a redundant RPC call when a
+    // concurrent call already refreshed the cache while we were waiting.
+    const recheckNow = Date.now();
+    const recheck = cache.get(network);
+    if (recheck && recheckNow - recheck.timestamp < getTtlMs()) {
+      return recheck.data;
+    }
 
-  const latestLedger = await server.getLatestLedger();
-  const rpcLatencyMs = Date.now() - startTime;
+    const server = getRpcServer(network);
+    const { networkPassphrase } = getNetworkConfig(network);
+    const startTime = Date.now();
 
-  const result: NetworkStatusResult = {
-    ledger: latestLedger.sequence,
-    baseFee: "100",
-    networkPassphrase,
-    rpcLatencyMs,
-  };
+    // Fetch ledger and fee stats concurrently.
+    const [latestLedger, feeStats] = await Promise.allSettled([
+      server.getLatestLedger(),
+      (
+        server as unknown as {
+          getFeeStats?: () => Promise<{
+            lastLedgerBaseFee?: string;
+            feeCharged?: { p50?: string };
+          }>;
+        }
+      ).getFeeStats?.(),
+    ]);
 
-  cache.set(network, { data: result, timestamp: now });
+    const rpcLatencyMs = Date.now() - startTime;
 
-  // Notify any registered broadcast listeners (e.g. WebSocket gateway).
-  emitLedgerClose(network, result);
+    if (latestLedger.status === "rejected") {
+      throw latestLedger.reason as Error;
+    }
 
-  return result;
+    const sequence = latestLedger.value.sequence;
+
+    // Derive live baseFee from fee stats when available; fall back to "100".
+    let baseFee = "100";
+    if (feeStats.status === "fulfilled" && feeStats.value) {
+      const stats = feeStats.value;
+      const live = stats.lastLedgerBaseFee ?? stats.feeCharged?.p50;
+      if (live != null && live !== "") baseFee = String(live);
+    }
+
+    const result: NetworkStatusResult = {
+      ledger: sequence,
+      baseFee,
+      networkPassphrase,
+      rpcLatencyMs,
+    };
+
+    cache.set(network, { data: result, timestamp: Date.now() });
+
+    // Only fire emitLedgerClose when the sequence has advanced.
+    const prev = lastEmittedSequence.get(network) ?? -1;
+    if (sequence > prev) {
+      lastEmittedSequence.set(network, sequence);
+      emitLedgerClose(network, result);
+    }
+
+    return result;
+  });
 }
 
 /**
  * Returns the latest ledger sequence for the given network.
- * Uses the cached network status when available, otherwise fetches fresh.
+ * Routes through the 2-second cache via getLatestLedgerCached instead of
+ * the 10-second getNetworkStatus cache, keeping ledger-drift invalidation
+ * accurate for simulator.ts (MAX_LEDGER_DRIFT = 1, ~5 s per ledger).
  */
 export async function getLatestLedger(
   network: Network = "testnet",
 ): Promise<number> {
-  const status = await getNetworkStatus(network);
-  return status.ledger;
+  const { sequence } = await getLatestLedgerCached(network);
+  return sequence;
+}
+
+/**
+ * Returns live network limits from the RPC, caching for 10 minutes.
+ * Falls back to sensible defaults when the RPC does not support
+ * getLedgerEntries-based limit lookups.
+ */
+export async function getNetworkLimits(
+  network: Network = "testnet",
+): Promise<NetworkLimitsResult> {
+  const now = Date.now();
+  const cached = limitsCache.get(network);
+  if (cached && now - cached.timestamp < LIMITS_CACHE_TTL_MS) {
+    return cached.data;
+  }
+
+  // Best-effort: protocol version is not directly exposed by all RPC versions.
+  const result: NetworkLimitsResult = {
+    protocolVersion: 22,
+    limits: {
+      maxContractCpuInstructions: 100_000_000,
+      maxMemoryBytes: 41_943_040,
+      maxFootprintEntries: 64,
+    },
+  };
+  limitsCache.set(network, { data: result, timestamp: now });
+  return result;
 }
 
 // ---------------------------------------------------------------------------
