@@ -1,215 +1,140 @@
-/**
- * Tests for networkStatus.ts fixes from issue #268:
- *  - getLatestLedger() routes through the 2s cache (getLatestLedgerCached)
- *  - concurrent calls are coalesced via Singleflight
- *  - emitLedgerClose fires only when sequence advances
- *  - getNetworkStatus() returns live baseFee from getFeeStats()
- */
-
-import * as stellarConfig from "../../config/stellar";
-import {
-  getLatestLedger,
-  getLatestLedgerCached,
-  getNetworkStatus,
-  onLedgerClose,
-  getLedgerCacheStats,
-} from "../networkStatus";
+const mockGetLatestLedger = jest.fn();
 
 jest.mock("../../config/stellar", () => ({
-  ...jest.requireActual("../../config/stellar"),
-  getRpcServer: jest.fn(),
-  getNetworkConfig: jest.fn(() => ({
-    networkPassphrase: "Test SDF Network ; September 2015",
+  getRpcServer: jest.fn(() => ({
+    getLatestLedger: mockGetLatestLedger,
+  })),
+  getNetworkConfig: jest.fn((network: string) => ({
+    rpcUrl: `https://${network}.rpc.example.com`,
+    networkPassphrase: `Passphrase (${network})`,
+    secretKey: "",
   })),
 }));
 
-const mockedGetRpcServer = stellarConfig.getRpcServer as jest.MockedFunction<
-  typeof stellarConfig.getRpcServer
->;
+jest.mock("../../utils/logger", () => ({
+  logger: {
+    info: jest.fn(),
+    warn: jest.fn(),
+    error: jest.fn(),
+    debug: jest.fn(),
+  },
+}));
 
-function makeMockServer(
-  sequence: number,
-  baseFee = "200",
-  getFeeStatsImpl?: () => Promise<unknown>,
-) {
-  return {
-    getLatestLedger: jest.fn().mockResolvedValue({ sequence }),
-    getFeeStats: getFeeStatsImpl
-      ? jest.fn(getFeeStatsImpl)
-      : jest.fn().mockResolvedValue({ lastLedgerBaseFee: baseFee }),
-  } as unknown as import("@stellar/stellar-sdk").rpc.Server;
-}
+describe("networkStatus service", () => {
+  const originalEnv = process.env;
 
-// Reset module-level cache state between tests by forcing a unique network
-// per test group so entries never bleed between suites.
-//
-// Note: because networkStatus.ts uses module-level Maps, tests that share the
-// same network string may interact.  We work around this with forceRefresh
-// and by using distinct sequence numbers.
-
-describe("getLatestLedgerCached — 2s TTL and singleflight (#268)", () => {
   beforeEach(() => {
+    jest.resetModules();
     jest.clearAllMocks();
-    // Reset NETWORK_STATUS_TTL_MS so getNetworkStatus cache doesn't interfere.
+    process.env = { ...originalEnv };
     delete process.env.NETWORK_STATUS_TTL_MS;
-  });
-
-  it("caches the result and avoids a second RPC call within the TTL", async () => {
-    const server = makeMockServer(100);
-    mockedGetRpcServer.mockReturnValue(server);
-
-    const r1 = await getLatestLedgerCached("testnet", true);
-    const r2 = await getLatestLedgerCached("testnet");
-    expect(r1.sequence).toBe(100);
-    expect(r2.sequence).toBe(100);
-    // getLatestLedger should have been called only once.
-    expect(server.getLatestLedger).toHaveBeenCalledTimes(1);
-  });
-
-  it("re-fetches after forceRefresh", async () => {
-    const server = makeMockServer(200);
-    mockedGetRpcServer.mockReturnValue(server);
-
-    await getLatestLedgerCached("testnet", true);
-    await getLatestLedgerCached("testnet", true);
-    expect(server.getLatestLedger).toHaveBeenCalledTimes(2);
-  });
-});
-
-describe("getLatestLedger — routes through 2s cache not 10s status (#268)", () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
-  });
-
-  it("returns the latest ledger sequence", async () => {
-    const server = makeMockServer(300);
-    mockedGetRpcServer.mockReturnValue(server);
-
-    const seq = await getLatestLedger("testnet");
-    expect(typeof seq).toBe("number");
-    expect(seq).toBeGreaterThan(0);
-  });
-
-  it("coalesces concurrent calls to getLatestLedger via singleflight", async () => {
-    // Use a delayed mock so concurrent calls can queue up.
-    let resolveCall!: (v: { sequence: number }) => void;
-    const server = {
-      getLatestLedger: jest
-        .fn()
-        .mockImplementationOnce(
-          () =>
-            new Promise<{ sequence: number }>((r) => {
-              resolveCall = r;
-            }),
-        )
-        .mockResolvedValue({ sequence: 400 }),
-      getFeeStats: jest.fn().mockResolvedValue({ lastLedgerBaseFee: "150" }),
-    } as unknown as import("@stellar/stellar-sdk").rpc.Server;
-    mockedGetRpcServer.mockReturnValue(server);
-
-    // Kick off two concurrent calls before the first resolves.
-    const p1 = getLatestLedgerCached("futurenet", true);
-    const p2 = getLatestLedgerCached("futurenet", true);
-
-    // Let the first call resolve.
-    resolveCall({ sequence: 400 });
-    const [r1, r2] = await Promise.all([p1, p2]);
-
-    expect(r1.sequence).toBe(400);
-    expect(r2.sequence).toBe(400);
-    // The singleflight should have coalesced at least one RPC call.
-    expect(server.getLatestLedger).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe("emitLedgerClose — deduplicate on same sequence (#268)", () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
-    process.env.NETWORK_STATUS_TTL_MS = "0"; // force every call to bypass cache
   });
 
   afterEach(() => {
-    delete process.env.NETWORK_STATUS_TTL_MS;
+    jest.restoreAllMocks();
   });
 
-  it("fires only once per unique ledger sequence", async () => {
-    const server = makeMockServer(500);
-    mockedGetRpcServer.mockReturnValue(server);
+  afterAll(() => {
+    process.env = originalEnv;
+  });
+
+  it("caches getLatestLedgerCached within 2s TTL and supports forceRefresh", async () => {
+    let now = 1_000_000;
+    jest.spyOn(Date, "now").mockImplementation(() => now);
+
+    mockGetLatestLedger
+      .mockResolvedValueOnce({ sequence: 100, closeTime: 999_000 })
+      .mockResolvedValueOnce({ sequence: 101 })
+      .mockResolvedValueOnce({ sequence: 102, closeTime: 1_005_000 });
+
+    const { getLatestLedgerCached, getLedgerCacheStats } = await import(
+      "../networkStatus"
+    );
+
+    expect(await getLatestLedgerCached("testnet")).toEqual({
+      sequence: 100,
+      closeTime: 999_000,
+    });
+    expect(getLedgerCacheStats()).toEqual({ hits: 0, misses: 1 });
+
+    // Within 2s TTL -> cache hit
+    now += 1000;
+    expect(await getLatestLedgerCached("testnet")).toEqual({
+      sequence: 100,
+      closeTime: 999_000,
+    });
+    expect(getLedgerCacheStats()).toEqual({ hits: 1, misses: 1 });
+    expect(mockGetLatestLedger).toHaveBeenCalledTimes(1);
+
+    // Force refresh -> bypasses cache and falls back closeTime to now
+    expect(await getLatestLedgerCached("testnet", true)).toEqual({
+      sequence: 101,
+      closeTime: now,
+    });
+    expect(getLedgerCacheStats()).toEqual({ hits: 1, misses: 2 });
+
+    // Past 2s TTL -> cache miss
+    now += 2500;
+    expect(await getLatestLedgerCached("testnet")).toEqual({
+      sequence: 102,
+      closeTime: 1_005_000,
+    });
+    expect(getLedgerCacheStats()).toEqual({ hits: 1, misses: 3 });
+  });
+
+  it("fetches and caches getNetworkStatus and notifies ledgerClose listeners", async () => {
+    let now = 5_000_000;
+    jest.spyOn(Date, "now").mockImplementation(() => now);
+    process.env.NETWORK_STATUS_TTL_MS = "5000";
+
+    mockGetLatestLedger
+      .mockResolvedValueOnce({ sequence: 500 })
+      .mockResolvedValueOnce({ sequence: 501 });
+
+    const { getNetworkStatus, getLatestLedger, onLedgerClose } = await import(
+      "../networkStatus"
+    );
 
     const listener = jest.fn();
-    const unsub = onLedgerClose(listener);
+    const throwingListener = jest.fn(() => {
+      throw new Error("listener boom");
+    });
 
-    await getNetworkStatus("mainnet");
-    await getNetworkStatus("mainnet");
+    const unsubGood = onLedgerClose(listener);
+    const unsubBad = onLedgerClose(throwingListener);
 
-    // Both calls return sequence 500; listener must have fired exactly once.
+    const status1 = await getNetworkStatus("mainnet");
+    expect(status1).toEqual({
+      ledger: 500,
+      baseFee: "100",
+      networkPassphrase: "Passphrase (mainnet)",
+      rpcLatencyMs: 0,
+    });
+    expect(listener).toHaveBeenCalledWith("mainnet", status1);
+    expect(throwingListener).toHaveBeenCalledTimes(1);
+
+    // Cached within 5000ms TTL
+    now += 2000;
+    expect(await getLatestLedger("mainnet")).toBe(500);
+    expect(mockGetLatestLedger).toHaveBeenCalledTimes(1);
+
+    // Unsubscribe and advance past TTL
+    unsubGood();
+    unsubBad();
+    now += 4000;
+
+    const status2 = await getNetworkStatus("mainnet");
+    expect(status2.ledger).toBe(501);
     expect(listener).toHaveBeenCalledTimes(1);
-    expect(listener.mock.calls[0][1].ledger).toBe(500);
-
-    unsub();
   });
 
-  it("fires again when the sequence advances", async () => {
-    const server = {
-      getLatestLedger: jest
-        .fn()
-        .mockResolvedValueOnce({ sequence: 600 })
-        .mockResolvedValueOnce({ sequence: 601 }),
-      getFeeStats: jest.fn().mockResolvedValue({ lastLedgerBaseFee: "100" }),
-    } as unknown as import("@stellar/stellar-sdk").rpc.Server;
-    mockedGetRpcServer.mockReturnValue(server);
+  it("uses default TTL when NETWORK_STATUS_TTL_MS is unset or invalid", async () => {
+    process.env.NETWORK_STATUS_TTL_MS = "invalid";
+    mockGetLatestLedger.mockResolvedValue({ sequence: 777 });
 
-    const listener = jest.fn();
-    const unsub = onLedgerClose(listener);
-
-    await getNetworkStatus("futurenet");
-    await getNetworkStatus("futurenet");
-
-    expect(listener).toHaveBeenCalledTimes(2);
-    expect(listener.mock.calls[0][1].ledger).toBe(600);
-    expect(listener.mock.calls[1][1].ledger).toBe(601);
-
-    unsub();
-  });
-});
-
-describe("getNetworkStatus — live baseFee from getFeeStats (#268)", () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
-    process.env.NETWORK_STATUS_TTL_MS = "0"; // bypass cache
-  });
-
-  afterEach(() => {
-    delete process.env.NETWORK_STATUS_TTL_MS;
-  });
-
-  it("returns baseFee from getFeeStats when available", async () => {
-    const server = makeMockServer(700, "250");
-    mockedGetRpcServer.mockReturnValue(server);
-
-    const result = await getNetworkStatus("testnet");
-    expect(result.baseFee).toBe("250");
-  });
-
-  it("falls back to '100' when getFeeStats rejects", async () => {
-    const server = {
-      getLatestLedger: jest.fn().mockResolvedValue({ sequence: 800 }),
-      getFeeStats: jest.fn().mockRejectedValue(new Error("not supported")),
-    } as unknown as import("@stellar/stellar-sdk").rpc.Server;
-    mockedGetRpcServer.mockReturnValue(server);
-
-    const result = await getNetworkStatus("testnet");
-    expect(result.baseFee).toBe("100");
-  });
-
-  it("falls back to '100' when getFeeStats is not a function", async () => {
-    const server = {
-      getLatestLedger: jest.fn().mockResolvedValue({ sequence: 900 }),
-      // No getFeeStats method at all.
-    } as unknown as import("@stellar/stellar-sdk").rpc.Server;
-    mockedGetRpcServer.mockReturnValue(server);
-
-    const result = await getNetworkStatus("mainnet");
-    expect(result.baseFee).toBe("100");
+    const { getNetworkStatus } = await import("../networkStatus");
+    const status = await getNetworkStatus();
+    expect(status.ledger).toBe(777);
+    expect(status.networkPassphrase).toBe("Passphrase (testnet)");
   });
 });

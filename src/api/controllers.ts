@@ -1,3 +1,5 @@
+import crypto from "crypto";
+import fs from "fs";
 import path from "path";
 
 import { Network, getNetworkConfig } from "@config/stellar";
@@ -44,6 +46,7 @@ import { AppError } from "@utils/AppError";
 import { rpcCircuitBreaker } from "@utils/circuitBreaker";
 import { validateXdrInput } from "@utils/validateXdrInput";
 import { Request, Response, NextFunction } from "express";
+import * as YAML from "yaml";
 
 import { version } from "../../package.json";
 import { env } from "../config/env";
@@ -141,6 +144,7 @@ export async function readiness(
         },
       };
     } catch (err) {
+      cacheDegraded = true;
       checks.cache = {
         status: cacheFallbackEnabled ? "degraded" : "unhealthy",
         details: {
@@ -167,10 +171,19 @@ export async function readiness(
     const anyDegraded = Object.values(checks).some(
       (check) => check.status === "degraded",
     );
+    const anyDegraded =
+      cacheDegraded && checks.rpcCircuitBreaker.status === "healthy";
 
     if (allHealthy) {
       res.status(HTTP_STATUS.OK).json({
         status: "ready",
+        checks,
+        timestamp: new Date().toISOString(),
+      });
+    } else if (anyDegraded) {
+      // Cache is degraded but RPC is healthy — service is functional via fallback
+      res.status(HTTP_STATUS.OK).json({
+        status: "degraded",
         checks,
         timestamp: new Date().toISOString(),
       });
@@ -224,7 +237,9 @@ export async function simulate(
 
   const xdrCheck = validateXdrInput(xdr);
   if (!xdrCheck.valid) {
-    return next(new AppError(xdrCheck.error!, HTTP_STATUS.BAD_REQUEST));
+    return next(
+      new AppError(xdrCheck.error!, HTTP_STATUS.BAD_REQUEST, xdrCheck.code),
+    );
   }
 
   const xdrValue = xdr!;
@@ -246,6 +261,20 @@ export async function simulate(
         new AppError(
           ERROR_MESSAGES.INVALID_LEDGER_SEQUENCE,
           HTTP_STATUS.BAD_REQUEST,
+        ),
+      );
+    }
+  }
+
+  // #288: validate maxLedgerAge when provided
+  if (maxLedgerAge !== undefined) {
+    const parsedMaxLedgerAge = Number(maxLedgerAge);
+    if (!Number.isInteger(parsedMaxLedgerAge) || parsedMaxLedgerAge <= 0) {
+      return next(
+        new AppError(
+          "maxLedgerAge must be a positive integer",
+          HTTP_STATUS.BAD_REQUEST,
+          ErrorCode.INVALID_QUERY_PARAMETERS,
         ),
       );
     }
@@ -311,8 +340,11 @@ export async function simulate(
         metrics.recordSimulationDuration(net, duration);
         return deliverWebhook(jobId, result);
       })
-      .catch(() => {
-        metrics.recordSimulation(net, false);
+      .catch((err: unknown) => {
+        // Only fail the job on webhook delivery error; do not double-count simulation metrics.
+        if ((err as { isSimulationError?: boolean })?.isSimulationError) {
+          metrics.recordSimulation(net, false);
+        }
         failJob(jobId);
       })
       .finally(() => {
@@ -425,14 +457,79 @@ export async function simulateBatch(
   metrics.incrementActiveSimulations();
 
   try {
-    const tasks = transactions.map(({ xdr, ledgerSequence }, index) => () => {
-      if (!xdr) return Promise.reject(new Error(ERROR_MESSAGES.MISSING_XDR));
+    const tasks = transactions.map((item, index) => () => {
+      // #289: guard null/non-object elements before destructuring
+      if (item === null || typeof item !== "object" || Array.isArray(item)) {
+        return Promise.reject(
+          Object.assign(
+            new AppError(
+              "Each transaction must be a non-null object with an xdr field",
+              HTTP_STATUS.BAD_REQUEST,
+              ErrorCode.BAD_REQUEST,
+            ),
+            { batchIndex: index },
+          ),
+        );
+      }
+
+      const { xdr, ledgerSequence } = item as {
+        xdr?: unknown;
+        ledgerSequence?: unknown;
+      };
+
+      // #289: validate xdr per item using validateXdrInput
+      const xdrCheck = validateXdrInput(xdr);
+      if (!xdrCheck.valid) {
+        return Promise.reject(
+          Object.assign(
+            new AppError(
+              xdrCheck.error!,
+              HTTP_STATUS.BAD_REQUEST,
+              ErrorCode.MISSING_XDR,
+            ),
+            { batchIndex: index },
+          ),
+        );
+      }
+
+      // #289: validate ledgerSequence when provided
+      if (ledgerSequence !== undefined) {
+        if (
+          !Number.isInteger(ledgerSequence) ||
+          (ledgerSequence as number) <= 0
+        ) {
+          return Promise.reject(
+            Object.assign(
+              new AppError(
+                ERROR_MESSAGES.INVALID_LEDGER_SEQUENCE,
+                HTTP_STATUS.BAD_REQUEST,
+                ErrorCode.INVALID_LEDGER_SEQUENCE,
+              ),
+              { batchIndex: index },
+            ),
+          );
+        }
+      }
+
+      const xdrValue = xdr as string;
+      const start = Date.now();
+
       return simulateTransaction(
-        xdr as string,
+        xdrValue,
         net,
         res.locals.abortSignal,
-        ledgerSequence,
-      ).then((result) => ({ index, ...result }));
+        ledgerSequence as number | undefined,
+      ).then((result) => {
+        // #289: emit metrics per item
+        const duration = (Date.now() - start) / 1000;
+        try {
+          metrics.recordXdrBytes(Buffer.from(xdrValue, "base64").length);
+        } catch {
+          // ignore metrics failures
+        }
+        metrics.recordSimulationDuration(net, duration);
+        return { index, ...result };
+      });
     });
 
     const settled: PromiseSettledResult<{
@@ -566,37 +663,9 @@ export async function footprintDiffController(
   res: Response,
   next: NextFunction,
 ): Promise<void> {
-  const { before, after } = req.body as {
-    before?: FootprintInput;
-    after?: FootprintInput;
-  };
+  if (!validateBody(FootprintDiffBodySchema, req, res)) return;
 
-  if (!before || !after) {
-    return next(
-      new AppError(
-        "Missing required fields: before and after",
-        HTTP_STATUS.BAD_REQUEST,
-      ),
-    );
-  }
-
-  if (!Array.isArray(before.readOnly) || !Array.isArray(before.readWrite)) {
-    return next(
-      new AppError(
-        "Invalid before footprint: readOnly and readWrite must be arrays",
-        HTTP_STATUS.BAD_REQUEST,
-      ),
-    );
-  }
-
-  if (!Array.isArray(after.readOnly) || !Array.isArray(after.readWrite)) {
-    return next(
-      new AppError(
-        "Invalid after footprint: readOnly and readWrite must be arrays",
-        HTTP_STATUS.BAD_REQUEST,
-      ),
-    );
-  }
+  const { before, after } = req.body;
 
   const queryValidation = validateQuery(FootprintDiffQuerySchema, req.query);
   if (!queryValidation.success) {
@@ -696,7 +765,9 @@ export async function restore(
 
   const xdrCheck = validateXdrInput(xdr);
   if (!xdrCheck.valid) {
-    return next(new AppError(xdrCheck.error!, HTTP_STATUS.BAD_REQUEST));
+    return next(
+      new AppError(xdrCheck.error!, HTTP_STATUS.BAD_REQUEST, xdrCheck.code),
+    );
   }
 
   if (
@@ -957,7 +1028,11 @@ export async function estimateFeeController(
     const check = validateXdrInput(xdr);
     if (!check.valid)
       return next(
-        new AppError(check.error ?? "Invalid XDR", HTTP_STATUS.BAD_REQUEST),
+        new AppError(
+          check.error ?? "Invalid XDR",
+          HTTP_STATUS.BAD_REQUEST,
+          check.code,
+        ),
       );
     if (maintenance) {
       try {
@@ -1109,11 +1184,16 @@ export async function costBreakdownController(
   }
 }
 
-export function openApiSpec(req: Request, res: Response): void {
-  const fs = require("fs") as typeof import("fs");
-  const YAML = require("yaml") as { parse: (s: string) => unknown };
-  const specPath = path.join(__dirname, "..", "..", "openapi.yaml");
-  if (!fs.existsSync(specPath)) {
+// ---------------------------------------------------------------------------
+// Issue #294 — Memoized OpenAPI spec: 0 fs reads after first load in production;
+// re-read only when mtime changes in non-production environments.
+// ---------------------------------------------------------------------------
+
+let _openApiCache: { json: unknown; mtime: number } | null = null;
+const _openApiSpecPath = path.join(__dirname, "..", "..", "openapi.yaml");
+
+export function openApiSpec(_req: Request, res: Response): void {
+  if (!fs.existsSync(_openApiSpecPath)) {
     res.status(404).json({
       success: false,
       error: "OpenAPI spec not found",
@@ -1121,7 +1201,23 @@ export function openApiSpec(req: Request, res: Response): void {
     });
     return;
   }
-  res.json(YAML.parse(fs.readFileSync(specPath, "utf8")));
+
+  if (env.NODE_ENV === "production") {
+    // In production: cache forever after first load — no further fs reads.
+    if (!_openApiCache) {
+      const raw = fs.readFileSync(_openApiSpecPath, "utf8");
+      _openApiCache = { json: YAML.parse(raw), mtime: 0 };
+    }
+  } else {
+    // In non-production: invalidate when the file's mtime changes.
+    const mtime = fs.statSync(_openApiSpecPath).mtimeMs;
+    if (!_openApiCache || _openApiCache.mtime !== mtime) {
+      const raw = fs.readFileSync(_openApiSpecPath, "utf8");
+      _openApiCache = { json: YAML.parse(raw), mtime };
+    }
+  }
+
+  res.json(_openApiCache.json);
 }
 
 // ---------------------------------------------------------------------------
@@ -1137,7 +1233,9 @@ export function simulateDryRun(
 
   const xdrCheck = validateXdrInput(xdr);
   if (!xdrCheck.valid) {
-    return next(new AppError(xdrCheck.error!, HTTP_STATUS.BAD_REQUEST));
+    return next(
+      new AppError(xdrCheck.error!, HTTP_STATUS.BAD_REQUEST, xdrCheck.code),
+    );
   }
 
   const net = (network as Network) || DEFAULT_NETWORK;
@@ -1408,9 +1506,26 @@ export function getSimulationJob(
     return next(new AppError("Webhook job not found", HTTP_STATUS.NOT_FOUND));
   }
 
+  // Redact query parameters and userinfo from webhookUrl before returning.
+  let safeWebhookUrl: string = job.webhookUrl;
+  try {
+    const parsed = new URL(job.webhookUrl);
+    // Remove credentials
+    parsed.username = "";
+    parsed.password = "";
+    // Replace query string with a placeholder if present
+    if (parsed.search) {
+      parsed.search = "?[redacted]";
+    }
+    safeWebhookUrl = parsed.toString();
+  } catch {
+    // If URL parsing fails, omit the value entirely
+    safeWebhookUrl = "[redacted]";
+  }
+
   const response: ResponseEnvelope = {
     success: true,
-    data: job,
+    data: { ...job, webhookUrl: safeWebhookUrl },
   };
   res.status(HTTP_STATUS.OK).json(response);
 }
