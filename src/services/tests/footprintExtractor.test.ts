@@ -1,6 +1,7 @@
 import * as StellarSdk from "@stellar/stellar-sdk";
 
 import * as stellarConfig from "../../config/stellar";
+import { TEST_ACCOUNT, contractDataKey } from "../../tests/fixtures/footprints";
 import {
   extractFootprint,
   calculateFootprintStats,
@@ -88,6 +89,130 @@ describe("extractFootprint", () => {
     );
 
     detectSpy.mockRestore();
+  });
+
+  it("reports mainnet SAC metadata and canonical wire size in footprintStats", async () => {
+    const asset = new StellarSdk.Asset("USDC", TEST_ACCOUNT);
+    const mainnetId = asset.contractId(StellarSdk.Networks.PUBLIC);
+    const mainnetHexId = Buffer.from(
+      StellarSdk.StrKey.decodeContract(mainnetId),
+    ).toString("hex");
+
+    const instanceKey = contractDataKey(
+      0,
+      StellarSdk.xdr.ScVal.scvLedgerKeyContractInstance(),
+      StellarSdk.xdr.ContractDataDurability.persistent,
+      mainnetId,
+    );
+    const trustlineKey = StellarSdk.xdr.LedgerKey.trustline(
+      new StellarSdk.xdr.LedgerKeyTrustLine({
+        accountId: StellarSdk.xdr.PublicKey.publicKeyTypeEd25519(
+          StellarSdk.StrKey.decodeEd25519PublicKey(TEST_ACCOUNT),
+        ),
+        asset: asset.toTrustLineXDRObject(),
+      }),
+    );
+
+    // SAC instance entry carrying SEP-41 AssetInfo storage, addressed to the
+    // PUBLIC-passphrase asset contract so detection must use the caller's
+    // network instead of the TESTNET default.
+    const instanceEntry = StellarSdk.xdr.LedgerEntryData.contractData(
+      new StellarSdk.xdr.ContractDataEntry({
+        ext: StellarSdk.xdr.ExtensionPoint.v0(),
+        contract: StellarSdk.Address.fromString(mainnetId).toScAddress(),
+        key: StellarSdk.xdr.ScVal.scvLedgerKeyContractInstance(),
+        durability: StellarSdk.xdr.ContractDataDurability.persistent,
+        val: StellarSdk.xdr.ScVal.scvContractInstance(
+          new StellarSdk.xdr.ScContractInstance({
+            executable:
+              StellarSdk.xdr.ContractExecutable.contractExecutableStellarAsset(),
+            storage: [
+              new StellarSdk.xdr.ScMapEntry({
+                key: StellarSdk.xdr.ScVal.scvVec([
+                  StellarSdk.xdr.ScVal.scvSymbol("AssetInfo"),
+                ]),
+                val: StellarSdk.xdr.ScVal.scvVec([
+                  StellarSdk.xdr.ScVal.scvSymbol("AlphaNum4"),
+                  StellarSdk.xdr.ScVal.scvMap([
+                    new StellarSdk.xdr.ScMapEntry({
+                      key: StellarSdk.xdr.ScVal.scvSymbol("asset_code"),
+                      val: StellarSdk.xdr.ScVal.scvString("USDC"),
+                    }),
+                    new StellarSdk.xdr.ScMapEntry({
+                      key: StellarSdk.xdr.ScVal.scvSymbol("issuer"),
+                      val: StellarSdk.xdr.ScVal.scvBytes(
+                        StellarSdk.StrKey.decodeEd25519PublicKey(TEST_ACCOUNT),
+                      ),
+                    }),
+                  ]),
+                ]),
+              }),
+            ],
+          }),
+        ),
+      }),
+    );
+
+    const sacServer = {
+      getLedgerEntries: jest
+        .fn()
+        .mockResolvedValue({ entries: [{ val: instanceEntry }] }),
+    } as unknown as StellarSdk.rpc.Server;
+    mockedGetRpcServer.mockReturnValue(sacServer);
+
+    const sorobanData = new StellarSdk.SorobanDataBuilder()
+      .setReadOnly([instanceKey])
+      .setReadWrite([trustlineKey]);
+
+    const response = {
+      id: "sim-mainnet-sac",
+      latestLedger: 500,
+      transactionData: sorobanData,
+      minResourceFee: "100",
+      events: [],
+    } as unknown as StellarSdk.rpc.Api.SimulateTransactionSuccessResponse;
+
+    const extracted = await extractFootprint(response, "mainnet");
+
+    expect(extracted.isSAC).toBe(true);
+    expect(extracted.footprintStats.isSAC).toBe(true);
+    expect(extracted.footprintStats.assetInfo).toEqual({
+      code: "USDC",
+      issuer: TEST_ACCOUNT,
+    });
+    expect(extracted.sacContracts).toEqual([
+      {
+        contractId: mainnetHexId,
+        isSAC: true,
+        assetInfo: { code: "USDC", issuer: TEST_ACCOUNT },
+      },
+    ]);
+
+    const expectedFootprint = new StellarSdk.xdr.LedgerFootprint({
+      readOnly: extracted.rawFootprint.readOnly.map((xdr) =>
+        StellarSdk.xdr.LedgerKey.fromXDR(xdr, "base64"),
+      ),
+      readWrite: extracted.rawFootprint.readWrite.map((xdr) =>
+        StellarSdk.xdr.LedgerKey.fromXDR(xdr, "base64"),
+      ),
+    });
+    expect(extracted.footprintStats.estimatedSizeBytes).toBe(
+      expectedFootprint.toXDR().length,
+    );
+    expect(extracted.footprintStats.readOnlySizeBytes).toBe(
+      4 +
+        expectedFootprint.readOnly.reduce(
+          (sum, key) => sum + key.toXDR().length,
+          0,
+        ),
+    );
+    expect(extracted.footprintStats.readWriteSizeBytes).toBe(
+      4 +
+        expectedFootprint.readWrite.reduce(
+          (sum, key) => sum + key.toXDR().length,
+          0,
+        ),
+    );
   });
 
   it("skips token detection and returns unknown when no contract keys exist", async () => {
