@@ -77,11 +77,13 @@ describe("storage breakdown", () => {
     const stats = calculateFootprintStats(footprint, parsed);
     expect(stats.breakdown).toEqual(parsed.breakdown);
     expect(stats.totalEntries).toBe(6);
+    // Canonical size: exact LedgerFootprint wire length, so the sum of key
+    // sizes plus both four-byte vector length prefixes.
     expect(stats.estimatedSizeBytes).toBe(
       [...footprint.readOnly, ...footprint.readWrite].reduce(
         (sum, key) =>
           sum + StellarSdk.xdr.LedgerKey.fromXDR(key, "base64").toXDR().length,
-        0,
+        8,
       ),
     );
     expect(parsed.readOnly.map((entry) => entry.xdr)).toEqual(

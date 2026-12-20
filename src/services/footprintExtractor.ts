@@ -1,14 +1,5 @@
 import * as StellarSdk from "@stellar/stellar-sdk";
 
-import {
-  parseFootprint,
-  detectTokenContract,
-  mergeFootprints,
-  detectSacContracts,
-  type FootprintEntry,
-  type ContractType,
-  type LedgerKeyCache,
-} from "./footprintParser";
 import { getNetworkConfig, getRpcServer, Network } from "../config/stellar";
 import { isSorobanOperation } from "../constants";
 import {
@@ -17,38 +8,19 @@ import {
   FootprintStats,
   SacContract,
 } from "../types";
+import {
+  parseFootprint,
+  detectTokenContract,
+  mergeFootprints,
+  detectSacContracts,
+  calculateFootprintStats,
+  type FootprintEntry,
+  type ContractType,
+} from "./footprintParser";
 
-/** Exact LedgerFootprint wire sizes, including both XDR array length prefixes. */
-export function calculateFootprintStats(
-  readOnly: string[],
-  readWrite: string[],
-  parsed?: Pick<
-    ReturnType<typeof parseFootprint>,
-    "isSAC" | "assetInfo" | "breakdown"
-  >,
-  keyCache?: LedgerKeyCache,
-): FootprintStats & { readOnlySizeBytes: number; readWriteSizeBytes: number } {
-  const decode = (key: string) =>
-    keyCache?.get(key) ?? StellarSdk.xdr.LedgerKey.fromXDR(key, "base64");
-  const footprint = new StellarSdk.xdr.LedgerFootprint({
-    readOnly: readOnly.map(decode),
-    readWrite: readWrite.map(decode),
-  });
-  const resolved = parsed ?? parseFootprint({ readOnly, readWrite });
-  return {
-    readOnlyCount: readOnly.length,
-    readWriteCount: readWrite.length,
-    totalEntries: readOnly.length + readWrite.length,
-    readOnlySizeBytes:
-      4 + footprint.readOnly.reduce((sum, key) => sum + key.toXDR().length, 0),
-    readWriteSizeBytes:
-      4 + footprint.readWrite.reduce((sum, key) => sum + key.toXDR().length, 0),
-    estimatedSizeBytes: footprint.toXDR().length,
-    isSAC: resolved.isSAC,
-    ...(resolved.assetInfo ? { assetInfo: resolved.assetInfo } : {}),
-    breakdown: resolved.breakdown,
-  };
-}
+/** Canonical footprint statistics, shared so wire sizes have one implementation. */
+export { calculateFootprintStats };
+export type { ParsedFootprintMeta } from "./footprintParser";
 
 export interface ExtractedFootprint {
   footprintStats: FootprintStats;

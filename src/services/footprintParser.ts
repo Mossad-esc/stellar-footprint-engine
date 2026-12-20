@@ -433,38 +433,99 @@ function buildFootprintBreakdown(
   return breakdown;
 }
 
+export type ParsedFootprintMeta = Pick<
+  ReturnType<typeof parseFootprint>,
+  "isSAC" | "assetInfo" | "breakdown"
+>;
+
+/**
+ * Canonical footprint statistics.
+ *
+ * Reports exact LedgerFootprint wire sizes, including the four-byte XDR vector
+ * length prefix of each of the readOnly/readWrite arrays, so
+ * `estimatedSizeBytes === LedgerFootprint.toXDR().length`.
+ *
+ * Supports two call shapes:
+ *  - `calculateFootprintStats(readOnly, readWrite, parsed?, keyCache?)`
+ *  - `calculateFootprintStats(footprint, parsed?)` (legacy object form)
+ *
+ * The array form treats malformed keys as errors (raw wire input must be
+ * decodable); the legacy object form tolerates them so partially decoded
+ * footprints stay reportable.
+ */
 export function calculateFootprintStats(
-  footprint: { readOnly: string[]; readWrite: string[] },
-  parsed: Pick<
-    ReturnType<typeof parseFootprint>,
-    "isSAC" | "assetInfo" | "breakdown"
-  > = parseFootprint(footprint),
+  readOnlyOrFootprint: string[] | { readOnly: string[]; readWrite: string[] },
+  readWriteOrParsed?: string[] | ParsedFootprintMeta,
+  parsedArg?: ParsedFootprintMeta,
+  keyCacheArg?: LedgerKeyCache,
 ): FootprintStats {
-  const readOnlySizeBytes =
+  const isLegacyFootprintShape = !Array.isArray(readOnlyOrFootprint);
+  const footprint = isLegacyFootprintShape
+    ? (readOnlyOrFootprint as { readOnly: string[]; readWrite: string[] })
+    : {
+        readOnly: readOnlyOrFootprint as string[],
+        readWrite: (readWriteOrParsed as string[] | undefined) ?? [],
+      };
+  const parsed = isLegacyFootprintShape
+    ? (readWriteOrParsed as ParsedFootprintMeta | undefined)
+    : parsedArg;
+  const keyCache = isLegacyFootprintShape ? undefined : keyCacheArg;
+  const strict = !isLegacyFootprintShape;
+  const resolved =
+    parsed ??
+    parseFootprint(footprint, StellarSdk.Networks.TESTNET, [], undefined);
+
+  const decode = (key: string): StellarSdk.xdr.LedgerKey | null => {
+    const cached = keyCache?.get(key);
+    if (cached) return cached;
+    try {
+      return StellarSdk.xdr.LedgerKey.fromXDR(key, "base64");
+    } catch {
+      if (strict) throw new Error(`Invalid footprint ledger key XDR: ${key}`);
+      return null;
+    }
+  };
+  const decodedReadOnly = footprint.readOnly.map(decode);
+  const decodedReadWrite = footprint.readWrite.map(decode);
+  const wireSize = (
+    raws: string[],
+    keys: (StellarSdk.xdr.LedgerKey | null)[],
+  ): number =>
     4 +
-    footprint.readOnly.reduce(
-      (sum, key) => sum + Buffer.from(key, "base64").length,
+    keys.reduce(
+      (sum, key, i) =>
+        sum +
+        // Undecodable legacy keys fall back to their decoded byte length.
+        (key ? key.toXDR().length : Buffer.from(raws[i], "base64").length),
       0,
     );
-  const readWriteSizeBytes =
-    4 +
-    footprint.readWrite.reduce(
-      (sum, key) => sum + Buffer.from(key, "base64").length,
-      0,
-    );
+  const allDecoded = [...decodedReadOnly, ...decodedReadWrite].every(
+    (key) => key !== null,
+  );
+  const footprintXdr = allDecoded
+    ? new StellarSdk.xdr.LedgerFootprint({
+        readOnly: decodedReadOnly as StellarSdk.xdr.LedgerKey[],
+        readWrite: decodedReadWrite as StellarSdk.xdr.LedgerKey[],
+      })
+    : null;
+
   return {
     readOnlyCount: footprint.readOnly.length,
     readWriteCount: footprint.readWrite.length,
     totalEntries: footprint.readOnly.length + footprint.readWrite.length,
-    readOnlySizeBytes,
-    readWriteSizeBytes,
-    estimatedSizeBytes: [...footprint.readOnly, ...footprint.readWrite].reduce(
-      (sum, key) => sum + Buffer.from(key, "base64").length,
-      0,
-    ),
-    isSAC: parsed.isSAC,
-    ...(parsed.assetInfo ? { assetInfo: parsed.assetInfo } : {}),
-    breakdown: parsed.breakdown,
+    readOnlySizeBytes: footprintXdr
+      ? 4 + footprintXdr.readOnly.reduce((s, k) => s + k.toXDR().length, 0)
+      : wireSize(footprint.readOnly, decodedReadOnly),
+    readWriteSizeBytes: footprintXdr
+      ? 4 + footprintXdr.readWrite.reduce((s, k) => s + k.toXDR().length, 0)
+      : wireSize(footprint.readWrite, decodedReadWrite),
+    estimatedSizeBytes: footprintXdr
+      ? footprintXdr.toXDR().length
+      : wireSize(footprint.readOnly, decodedReadOnly) +
+        wireSize(footprint.readWrite, decodedReadWrite),
+    isSAC: resolved.isSAC,
+    ...(resolved.assetInfo ? { assetInfo: resolved.assetInfo } : {}),
+    breakdown: resolved.breakdown,
   };
 }
 
