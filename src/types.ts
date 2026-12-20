@@ -191,6 +191,16 @@ export interface FootprintDiffResult {
   added: FootprintInput;
   removed: FootprintInput;
   unchanged: FootprintInput;
+  /**
+   * Keys that moved between readOnly and readWrite (RO↔RW transitions).
+   * Surfaces access-mode changes as structured JSON without breaking the
+   * backward-compatible added/removed/unchanged fields.
+   */
+  modified: Array<{
+    xdr: string;
+    from: "readOnly" | "readWrite";
+    to: "readOnly" | "readWrite";
+  }>;
 }
 
 export interface FeeEstimate {
