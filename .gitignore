@@ -32,6 +32,7 @@ Thumbs.db
 # Test artifacts
 apps/contracts/*/test_snapshots/
 proptest-regressions/
+**/__snapshots__/
 
 # JS / Node
 node_modules/
