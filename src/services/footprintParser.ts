@@ -535,6 +535,14 @@ function buildFootprintBreakdown(
   return breakdown;
 }
 
+/**
+ * Canonical footprint stats using exact wire sizes (LedgerFootprint.toXDR()).
+ *
+ * Both XDR array length prefixes (4 bytes each) are included, matching the
+ * implementation in footprintExtractor.ts.  The duplicate in this file
+ * previously used Buffer.from(key, "base64").length which skips those
+ * prefixes and disagrees with the wire format.
+ */
 export function calculateFootprintStats(
   footprint: { readOnly: string[]; readWrite: string[] },
   parsed: Pick<
@@ -542,28 +550,24 @@ export function calculateFootprintStats(
     "isSAC" | "assetInfo" | "breakdown"
   > = parseFootprint(footprint),
 ): FootprintStats {
+  const decodeKey = (key: string) =>
+    StellarSdk.xdr.LedgerKey.fromXDR(key, "base64");
+  const xdrFootprint = new StellarSdk.xdr.LedgerFootprint({
+    readOnly: footprint.readOnly.map(decodeKey),
+    readWrite: footprint.readWrite.map(decodeKey),
+  });
   const readOnlySizeBytes =
-    4 +
-    footprint.readOnly.reduce(
-      (sum, key) => sum + Buffer.from(key, "base64").length,
-      0,
-    );
+    4 + xdrFootprint.readOnly.reduce((sum, key) => sum + key.toXDR().length, 0);
   const readWriteSizeBytes =
     4 +
-    footprint.readWrite.reduce(
-      (sum, key) => sum + Buffer.from(key, "base64").length,
-      0,
-    );
+    xdrFootprint.readWrite.reduce((sum, key) => sum + key.toXDR().length, 0);
   return {
     readOnlyCount: footprint.readOnly.length,
     readWriteCount: footprint.readWrite.length,
     totalEntries: footprint.readOnly.length + footprint.readWrite.length,
     readOnlySizeBytes,
     readWriteSizeBytes,
-    estimatedSizeBytes: [...footprint.readOnly, ...footprint.readWrite].reduce(
-      (sum, key) => sum + Buffer.from(key, "base64").length,
-      0,
-    ),
+    estimatedSizeBytes: xdrFootprint.toXDR().length,
     isSAC: parsed.isSAC,
     ...(parsed.assetInfo ? { assetInfo: parsed.assetInfo } : {}),
     breakdown: parsed.breakdown,

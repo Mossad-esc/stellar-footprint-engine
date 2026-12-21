@@ -6,6 +6,8 @@ import {
   InMemoryTokenBucketStore,
   TokenBucketOptions,
   TokenBucketStore,
+  __setRedisClientForTests,
+  __resetRedisClientForTests,
 } from "../rateLimiter";
 
 /**
@@ -235,6 +237,67 @@ describe("token bucket — in-memory fallback", () => {
   });
 });
 
+describe("token bucket — Redis-backed distributed limiting", () => {
+  afterEach(() => {
+    __resetRedisClientForTests();
+    jest.restoreAllMocks();
+  });
+
+  it("executes TOKEN_BUCKET_LUA via Redis eval when a client is available", async () => {
+    const evalMock = jest.fn().mockResolvedValue([1, 4, 0]);
+    const fakeRedis = { eval: evalMock } as unknown as Parameters<
+      typeof __setRedisClientForTests
+    >[0];
+    __setRedisClientForTests(fakeRedis);
+
+    const app = buildApp({ capacity: 5, refillRatePerSec: 1 });
+    const res = await request(app).post("/simulate").send({});
+
+    expect(res.status).toBe(200);
+    expect(evalMock).toHaveBeenCalledTimes(1);
+    const [script, numKeys, key, ...args] = evalMock.mock.calls[0];
+    expect(typeof script).toBe("string");
+    expect(script).toContain("redis.call");
+    expect(numKeys).toBe(1);
+    expect(typeof key).toBe("string");
+    expect(args.length).toBeGreaterThanOrEqual(3);
+    expect(res.headers["x-ratelimit-remaining"]).toBe("4");
+  });
+
+  it("returns 429 when Redis reports the bucket is exhausted", async () => {
+    const evalMock = jest.fn().mockResolvedValue([0, 0, 2]);
+    const fakeRedis = { eval: evalMock } as unknown as Parameters<
+      typeof __setRedisClientForTests
+    >[0];
+    __setRedisClientForTests(fakeRedis);
+
+    const app = buildApp({ capacity: 1, refillRatePerSec: 1 });
+    const res = await request(app).post("/simulate").send({});
+
+    expect(res.status).toBe(429);
+    expect(evalMock).toHaveBeenCalledTimes(1);
+    expect(res.headers["x-ratelimit-remaining"]).toBe("0");
+  });
+
+  it("falls back to in-memory and emits a warning when Redis eval throws", async () => {
+    const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
+    const evalMock = jest.fn().mockRejectedValue(new Error("redis down"));
+    const fakeRedis = { eval: evalMock } as unknown as Parameters<
+      typeof __setRedisClientForTests
+    >[0];
+    __setRedisClientForTests(fakeRedis);
+
+    const app = buildApp({ capacity: 1, refillRatePerSec: 0.001 });
+    const first = await request(app).post("/simulate").send({});
+    expect(first.status).toBe(200);
+    expect(evalMock).toHaveBeenCalled();
+
+    const second = await request(app).post("/simulate").send({});
+    expect(second.status).toBe(429);
+    expect(warnSpy).toHaveBeenCalled();
+  });
+});
+
 describe("token bucket — route coverage", () => {
   it("applies the limiter to GET /decode", async () => {
     const app = buildApp(
@@ -264,5 +327,32 @@ describe("token bucket — route coverage", () => {
 
     expect(res.status).toBe(429);
     expect(res.headers["x-ratelimit-remaining"]).toBe("0");
+  });
+});
+
+describe("token bucket — bounded memory (#325)", () => {
+  it("caps InMemoryTokenBucketStore size at maxEntries", () => {
+    const maxEntries = 50;
+    const store = new InMemoryTokenBucketStore({ maxEntries });
+    const config = { capacity: 5, refillRatePerSec: 1 };
+
+    for (let i = 0; i < maxEntries + 100; i++) {
+      store.consume(`ip-${i}`, config, 1_000);
+    }
+
+    expect(store.size).toBeLessThanOrEqual(maxEntries);
+  });
+
+  it("evicts idle buckets after ttlMsFor(config)", () => {
+    const store = new InMemoryTokenBucketStore({ maxEntries: 100 });
+    const config = { capacity: 1, refillRatePerSec: 1 };
+
+    store.consume("ip-stale", config, 1_000);
+    expect(store.size).toBe(1);
+
+    // ttlMsFor({ capacity: 1, refillRatePerSec: 1 }) is 61_000 ms
+    const removed = store.sweepExpired(1_000 + 61_001);
+    expect(removed).toBe(1);
+    expect(store.size).toBe(0);
   });
 });
