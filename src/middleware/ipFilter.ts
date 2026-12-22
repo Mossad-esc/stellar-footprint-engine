@@ -33,7 +33,9 @@ function normalizeIp(ip: string): string {
   return trimmed;
 }
 
-function parseCidrEntry(entry: string): { range: string; prefix: number } | null {
+function parseCidrEntry(
+  entry: string,
+): { range: string; prefix: number } | null {
   const parts = entry.split("/");
   if (parts.length > 2) return null;
   const range = normalizeIp(parts[0] || "");
@@ -108,21 +110,40 @@ function matchesAny(ip: string, cidrs: string[]): boolean {
 
 function getClientIp(req: Request): string {
   if (trustedProxyCount > 0) {
-    const header = req.headers["x-forwarded-for"];
+    const header = req.headers?.["x-forwarded-for"];
     const raw = Array.isArray(header) ? header.join(",") : header;
     if (raw) {
       const chain = raw
         .split(",")
         .map((s) => s.trim())
         .filter(Boolean);
-      // Take the (count+1)-th from the right: the first untrusted hop.
-      const idx = chain.length - 1 - trustedProxyCount;
+      // Take the Nth from the right: the first untrusted hop.
+      const idx = chain.length - trustedProxyCount;
       if (idx >= 0 && idx < chain.length) {
         return normalizeIp(chain[idx]);
       }
     }
   }
   return normalizeIp(req.ip || req.socket.remoteAddress || "");
+}
+
+/**
+ * True when the IP matches an entry of the IP_DENYLIST/IP_BLOCKLIST.
+ * Shared with the WebSocket upgrade path (#296); accepts raw socket
+ * addresses, which are normalized before matching.
+ */
+export function isIpBlocked(ip: string): boolean {
+  const normalized = normalizeIp(ip ?? "");
+  return blocklist.length > 0 && matchesAny(normalized, blocklist);
+}
+
+/**
+ * True when the IP is permitted by the IP_ALLOWLIST (open when unset).
+ * Shared with the WebSocket upgrade path (#296).
+ */
+export function isIpAllowed(ip: string): boolean {
+  const normalized = normalizeIp(ip ?? "");
+  return allowlist.length === 0 || matchesAny(normalized, allowlist);
 }
 
 export function ipFilterMiddleware(
@@ -132,16 +153,7 @@ export function ipFilterMiddleware(
 ): void {
   const ip = getClientIp(req);
 
-  if (blocklist.length > 0 && matchesAny(ip, blocklist)) {
-    res.status(403).json({
-      success: false,
-      error: "Forbidden",
-      code: ErrorCode.FORBIDDEN,
-    });
-    return;
-  }
-
-  if (allowlist.length > 0 && !matchesAny(ip, allowlist)) {
+  if (isIpBlocked(ip) || !isIpAllowed(ip)) {
     res.status(403).json({
       success: false,
       error: "Forbidden",

@@ -2,6 +2,7 @@ import crypto from "crypto";
 
 import { Request, Response, NextFunction } from "express";
 
+import { recordFailure } from "./bruteForce";
 import { redisClient } from "../services/cache";
 
 /**
@@ -29,6 +30,90 @@ export const REQUEST_NONCE_HEADER = "x-request-nonce";
 export const MAX_TIMESTAMP_DRIFT_SECONDS = 300;
 export const NONCE_TTL_SECONDS = 600;
 export const NONCE_KEY_PREFIX = "nonce:";
+const NONCE_REGEX = /^[A-Za-z0-9_-]{8,128}$/;
+const MAX_FALLBACK_NONCES = 10_000;
+
+const fallbackNonceStore = new Map<string, number>();
+
+function isFallbackEnabled(): boolean {
+  if (typeof ALLOW_CACHE_FALLBACK === "boolean") {
+    return ALLOW_CACHE_FALLBACK;
+  }
+  return process.env.ALLOW_CACHE_FALLBACK !== undefined
+    ? process.env.ALLOW_CACHE_FALLBACK === "true"
+    : process.env.NODE_ENV !== "production";
+}
+
+/**
+ * Records a nonce in the bounded in-memory fallback map.
+ * Returns true if the nonce is fresh, or false if it was already seen.
+ */
+function checkAndStoreFallbackNonce(nonce: string): boolean {
+  const now = Date.now();
+  const existingExpiry = fallbackNonceStore.get(nonce);
+  if (existingExpiry !== undefined) {
+    if (existingExpiry > now) {
+      return false;
+    }
+    fallbackNonceStore.delete(nonce);
+  }
+
+  if (fallbackNonceStore.size >= MAX_FALLBACK_NONCES) {
+    for (const [k, exp] of fallbackNonceStore) {
+      if (exp <= now) {
+        fallbackNonceStore.delete(k);
+      }
+      if (fallbackNonceStore.size < MAX_FALLBACK_NONCES) break;
+    }
+    if (fallbackNonceStore.size >= MAX_FALLBACK_NONCES) {
+      const oldestKey = fallbackNonceStore.keys().next().value;
+      if (oldestKey !== undefined) {
+        fallbackNonceStore.delete(oldestKey);
+      }
+    }
+  }
+
+  fallbackNonceStore.set(nonce, now + NONCE_TTL_SECONDS * 1000);
+  return true;
+}
+
+/**
+ * Verify a `t=<unix_seconds>,v1=<hex_hmac>` webhook signature header.
+ */
+export function verifySignature(
+  payload: string,
+  header: string,
+  secret: string,
+  toleranceSeconds: number = MAX_TIMESTAMP_DRIFT_SECONDS,
+): boolean {
+  if (!header || !secret) return false;
+  const parts = header.split(",");
+  let timestampStr: string | undefined;
+  let sigHex: string | undefined;
+  for (const part of parts) {
+    const [k, v] = part.split("=");
+    if (k === "t") timestampStr = v;
+    else if (k === "v1") sigHex = v;
+  }
+  if (!timestampStr || !sigHex) return false;
+  const timestamp = Number(timestampStr);
+  if (!Number.isFinite(timestamp)) return false;
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  if (Math.abs(nowSeconds - timestamp) > toleranceSeconds) return false;
+
+  const expectedHex = crypto
+    .createHmac("sha256", secret)
+    .update(`${timestamp}.${payload}`)
+    .digest("hex");
+  const sigBuf = Buffer.from(sigHex, "utf8");
+  const expBuf = Buffer.from(expectedHex, "utf8");
+  if (sigBuf.length !== expBuf.length) return false;
+  return crypto.timingSafeEqual(sigBuf, expBuf);
+}
+
+function getClientIp(req: Request): string {
+  return req.ip || req.socket?.remoteAddress || "unknown";
+}
 
 export async function hmacVerify(
   req: Request,
@@ -42,31 +127,48 @@ export async function hmacVerify(
     return;
   }
 
-  const signature = req.headers[WEBHOOK_SIGNATURE_HEADER] as string | undefined;
+  const signature = req.headers[WEBHOOK_SIGNATURE_HEADER];
 
   if (!signature) {
+    await recordFailure(getClientIp(req)).catch(() => {});
     res.status(401).json({ error: "Missing webhook signature" });
     return;
   }
 
-  const timestampHeader = req.headers[REQUEST_TIMESTAMP_HEADER] as
-    | string
-    | undefined;
-  const nonce = req.headers[REQUEST_NONCE_HEADER] as string | undefined;
+  if (typeof signature !== "string") {
+    res.status(401).json({ error: "Invalid webhook signature header" });
+    return;
+  }
+
+  const timestampHeader = req.headers[REQUEST_TIMESTAMP_HEADER];
+  const nonce = req.headers[REQUEST_NONCE_HEADER];
 
   if (!timestampHeader) {
-    res.status(401).json({ error: "Missing request timestamp" });
+    await recordFailure(getClientIp(req)).catch(() => {});
+    res.status(401).json({ error: "Missing x-request-timestamp header" });
+    return;
+  }
+
+  if (typeof timestampHeader !== "string") {
+    res.status(401).json({ error: "Invalid x-request-timestamp header" });
     return;
   }
 
   if (!nonce) {
-    res.status(401).json({ error: "Missing request nonce" });
+    await recordFailure(getClientIp(req)).catch(() => {});
+    res.status(401).json({ error: "Missing x-request-nonce header" });
+    return;
+  }
+
+  if (typeof nonce !== "string" || !NONCE_REGEX.test(nonce)) {
+    res.status(401).json({ error: "Invalid x-request-nonce header" });
     return;
   }
 
   const timestamp = Number(timestampHeader);
 
   if (!Number.isFinite(timestamp) || !Number.isInteger(timestamp)) {
+    await recordFailure(getClientIp(req)).catch(() => {});
     res.status(401).json({ error: "Invalid request timestamp" });
     return;
   }
@@ -74,6 +176,7 @@ export async function hmacVerify(
   const nowSeconds = Math.floor(Date.now() / 1000);
 
   if (Math.abs(nowSeconds - timestamp) > MAX_TIMESTAMP_DRIFT_SECONDS) {
+    await recordFailure(getClientIp(req)).catch(() => {});
     res.status(401).json({ error: "Request timestamp expired" });
     return;
   }
@@ -84,6 +187,7 @@ export async function hmacVerify(
 
   const expected = `sha256=${crypto
     .createHmac("sha256", secret)
+    .update(`${timestamp}.${nonce}.`)
     .update(rawBody)
     .digest("hex")}`;
 
@@ -94,6 +198,7 @@ export async function hmacVerify(
     sigBuffer.length !== expBuffer.length ||
     !crypto.timingSafeEqual(sigBuffer, expBuffer)
   ) {
+    await recordFailure(getClientIp(req)).catch(() => {});
     res.status(401).json({ error: "Invalid webhook signature" });
     return;
   }
@@ -108,12 +213,24 @@ export async function hmacVerify(
     );
 
     if (result === null) {
+      await recordFailure(getClientIp(req)).catch(() => {});
       res.status(401).json({ error: "Replay detected: nonce already used" });
       return;
     }
-  } catch {
-    res.status(503).json({ error: "Unable to verify request nonce" });
-    return;
+  } catch (err) {
+    if (isFallbackEnabled()) {
+      logger.warn(
+        { err },
+        "Redis unavailable for webhook nonce check; using bounded in-memory fallback",
+      );
+      if (!checkAndStoreFallbackNonce(nonce)) {
+        res.status(401).json({ error: "Replay detected: nonce already used" });
+        return;
+      }
+    } else {
+      res.status(503).json({ error: "Unable to verify request nonce" });
+      return;
+    }
   }
 
   next();

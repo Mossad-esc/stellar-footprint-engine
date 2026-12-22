@@ -1,7 +1,11 @@
 import * as StellarSdk from "@stellar/stellar-sdk";
 
 import { getRpcServer } from "../../config/stellar";
-import { estimateFee, estimateFeeDetailed } from "../feeEstimator";
+import {
+  estimateFee,
+  estimateFeeDetailed,
+  _clearFeeEstimatorState,
+} from "../feeEstimator";
 
 // ── Mocks ────────────────────────────────────────────────────────────────────
 
@@ -478,6 +482,7 @@ describe("maintenance operation fees", () => {
   const mockSimulate = jest.fn();
   const mockEntries = jest.fn();
   beforeEach(() => {
+    _clearFeeEstimatorState();
     (getRpcServer as jest.Mock).mockReturnValue({
       getFeeStats: mockGetFeeStats,
       simulateTransaction: mockSimulate,
@@ -531,17 +536,14 @@ describe("maintenance operation fees", () => {
       expect(BigInt(parts?.refundableFee ?? "0")).toBeGreaterThan(0n);
       const tx = mockSimulate.mock.calls[0][0] as StellarSdk.Transaction;
       expect(tx.operations[0].type).toBe("restoreFootprint");
+      const env = tx.toEnvelope();
+      if (env.type !== "envelopeTypeTx" || !("sorobanData" in env.v1.tx.ext)) {
+        throw new Error("Expected v1 envelope with sorobanData");
+      }
       expect(
-        tx
-          .toEnvelope()
-          .v1()
-          .tx()
-          .ext()
-          .sorobanData()
-          .resources()
-          .footprint()
-          .readWrite()
-          .map((k) => k.toXDR("base64")),
+        env.v1.tx.ext.sorobanData.resources.footprint.readWrite.map((k) =>
+          k.toXDR("base64"),
+        ),
       ).toEqual([instance, code]);
     },
   );
@@ -652,6 +654,7 @@ describe("edge cases and Stellar Core fee formula verification", () => {
   const mockEntries = jest.fn();
 
   beforeEach(() => {
+    _clearFeeEstimatorState();
     (getRpcServer as jest.Mock).mockReturnValue({
       getFeeStats: mockGetFeeStats,
       simulateTransaction: mockSimulate,
@@ -896,10 +899,156 @@ describe("edge cases and Stellar Core fee formula verification", () => {
         expect(detailed.breakdown.cpuFee).toBe(expectedCpuFee.toString());
         expect(detailed.breakdown.memoryFee).toBe(expectedMemFee.toString());
         expect(detailed.breakdown.readFee).toBe(expectedReadFee.toString());
-        expect(detailed.breakdown.overheadFee).toBe(expectedOverhead.toString());
+        expect(detailed.breakdown.overheadFee).toBe(
+          expectedOverhead.toString(),
+        );
         expect(detailed.resourceFee).toBe(expectedResource.toString());
         expect(detailed.totalStroops).toBe((p50 + expectedResource).toString());
       },
     );
+  });
+});
+
+// ── #261: ConfigSetting cache & footprint validation ─────────────────────────
+
+describe("estimateMaintenanceFee #261 validations and config cache", () => {
+  const code = "AAAABwICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIC";
+  const instance =
+    "AAAABgAAAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQAAABQAAAAB";
+  const settings = [
+    {
+      name: "configSettingContractComputeV0",
+      contractCompute: () => ({ feeRatePerInstructionsIncrement: () => "25" }),
+    },
+    {
+      name: "configSettingContractLedgerCostV0",
+      contractLedgerCost: () => ({
+        feeWriteLedgerEntry: () => "20",
+        feeDiskReadLedgerEntry: () => "10",
+        feeDiskRead1Kb: () => "50",
+      }),
+    },
+    {
+      name: "configSettingContractLedgerCostExtV0",
+      contractLedgerCostExt: () => ({ feeWrite1Kb: () => "100" }),
+    },
+    {
+      name: "configSettingContractHistoricalDataV0",
+      contractHistoricalData: () => ({ feeHistorical1Kb: () => "5" }),
+    },
+    {
+      name: "configSettingContractBandwidthV0",
+      contractBandwidth: () => ({ feeTxSize1Kb: () => "10" }),
+    },
+  ];
+  const mockSimulate = jest.fn();
+  const mockEntries = jest.fn();
+
+  beforeEach(() => {
+    _clearFeeEstimatorState();
+    (getRpcServer as jest.Mock).mockReturnValue({
+      getFeeStats: mockGetFeeStats,
+      simulateTransaction: mockSimulate,
+      getLedgerEntries: mockEntries,
+    });
+    mockFeeStats("100");
+    mockEntries.mockResolvedValue({
+      entries: settings.map((setting) => ({
+        val: {
+          configSetting: () => ({
+            ...setting,
+            switch: () => ({ name: setting.name }),
+          }),
+        },
+      })),
+    });
+  });
+
+  function simulation(bytes: number, fee: string, restoring = true) {
+    const keys = [instance, code].map((k) =>
+      StellarSdk.xdr.LedgerKey.fromXDR(k, "base64"),
+    );
+    const data = new StellarSdk.SorobanDataBuilder()
+      .setFootprint(restoring ? [] : keys, restoring ? keys : [])
+      .setResources(0, restoring ? bytes : 0, restoring ? bytes : 0)
+      .setResourceFee(fee);
+    mockSimulate.mockResolvedValue({
+      transactionData: data,
+      minResourceFee: fee,
+      latestLedger: 12345,
+    });
+  }
+
+  it("two consecutive calls issue only 1 getLedgerEntries config fetch (#261)", async () => {
+    simulation(1024, "10000");
+
+    await estimateFee("0", "0", "testnet", {
+      operationType: "restore",
+      footprint: { readOnly: [], readWrite: [instance, code] },
+    });
+    // Simulate second call — also needs simulateTransaction mock
+    simulation(1024, "10000");
+    await estimateFee("0", "0", "testnet", {
+      operationType: "restore",
+      footprint: { readOnly: [], readWrite: [instance, code] },
+    });
+
+    // getLedgerEntries called for config once (cached on second call)
+    // simulateTransaction called twice (not cached)
+    expect(mockSimulate).toHaveBeenCalledTimes(2);
+    expect(mockEntries).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects extendTo: 0 with a 400-class validation error (#261)", async () => {
+    await expect(
+      estimateFee("0", "0", "testnet", {
+        operationType: "extend",
+        footprint: { readOnly: [instance], readWrite: [] },
+        extendTo: 0,
+      }),
+    ).rejects.toThrow(/extendTo must be a positive integer/);
+    // No RPC calls should have been made
+    expect(mockSimulate).not.toHaveBeenCalled();
+  });
+
+  it("rejects negative extendTo with a validation error (#261)", async () => {
+    await expect(
+      estimateFee("0", "0", "testnet", {
+        operationType: "extend",
+        footprint: { readOnly: [instance], readWrite: [] },
+        extendTo: -5,
+      }),
+    ).rejects.toThrow(/extendTo must be a positive integer/);
+    expect(mockSimulate).not.toHaveBeenCalled();
+  });
+
+  it("rejects restore with keys in readOnly (must be readWrite) (#261)", async () => {
+    await expect(
+      estimateFee("0", "0", "testnet", {
+        operationType: "restore",
+        footprint: { readOnly: [instance], readWrite: [code] },
+      }),
+    ).rejects.toThrow(/readOnly must be empty/);
+    expect(mockSimulate).not.toHaveBeenCalled();
+  });
+
+  it("rejects restore with empty readWrite (#261)", async () => {
+    await expect(
+      estimateFee("0", "0", "testnet", {
+        operationType: "restore",
+        footprint: { readOnly: [], readWrite: [] },
+      }),
+    ).rejects.toThrow(/at least one key in readWrite/);
+    expect(mockSimulate).not.toHaveBeenCalled();
+  });
+
+  it("accepts restore with non-empty readWrite and empty readOnly (#261)", async () => {
+    simulation(1024, "10000");
+    await expect(
+      estimateFee("0", "0", "testnet", {
+        operationType: "restore",
+        footprint: { readOnly: [], readWrite: [instance, code] },
+      }),
+    ).resolves.toMatchObject({ operationType: "restore" });
   });
 });

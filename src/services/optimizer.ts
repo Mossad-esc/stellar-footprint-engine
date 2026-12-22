@@ -1,12 +1,5 @@
-import { logger } from "../utils/logger";
 import type { FootprintEntry } from "./footprintParser";
-
-/**
- * Per-entry byte cost approximation for fee-savings calculation.
- * Each ledger key read-only slot costs ~100 stroops; we use 100 as a
- * conservative estimate when the actual fee schedule is not available.
- */
-const BYTES_PER_ENTRY_ESTIMATE = 100;
+import { logger } from "../utils/logger";
 
 /**
  * Result of footprint optimization
@@ -17,7 +10,11 @@ export interface FootprintStats {
   removedCount: number;
   /** Number of readOnly keys pruned because they were covered by readWrite. */
   prunedCount: number;
-  /** Estimated byte-fee savings from pruning redundant readOnly entries. */
+  /**
+   * Exact decoded byte savings: sum of Buffer.from(entry, "base64").length for
+   * every removed entry.  Previously this used a hardcoded constant of 100 per
+   * entry which conflated stroops with bytes; this value is now accurate.
+   */
   estimatedByteFeeSavings: number;
 }
 
@@ -47,9 +44,32 @@ function toCanonicalBase64(xdr: string): string {
 }
 
 /**
- * Optimize footprint by removing read-only entries that are already in read-write.
- * Entries in readWrite imply read access, so redundant readOnly entries can be
- * removed without any data loss.
+ * Deduplicate an array of FootprintEntry by canonical base64 key, preserving
+ * the first occurrence.  Duplicate keys within a Stellar LedgerFootprint are
+ * protocol-invalid and must be removed.
+ */
+function deduplicateEntries(entries: FootprintEntry[]): FootprintEntry[] {
+  const seen = new Set<string>();
+  const result: FootprintEntry[] = [];
+  for (const entry of entries) {
+    const canon = toCanonicalBase64(entry.xdr);
+    if (!seen.has(canon)) {
+      seen.add(canon);
+      result.push(entry);
+    }
+  }
+  return result;
+}
+
+/**
+ * Optimize footprint by:
+ *  1. Deduplicating intra-array duplicate keys (protocol-invalid; both readOnly
+ *     and readWrite are deduplicated independently).
+ *  2. Removing read-only entries that are already in read-write (readWrite
+ *     implies read access).
+ *
+ * estimatedByteFeeSavings is computed as the exact decoded byte size
+ * (Buffer.from(entry.xdr, "base64").length) of all removed entries.
  *
  * @param readOnly  - Array of read-only footprint entries
  * @param readWrite - Array of read-write footprint entries
@@ -59,21 +79,62 @@ export function optimizeFootprint(
   readOnly: FootprintEntry[],
   readWrite: FootprintEntry[],
 ): OptimizationResult {
-  // Build a canonical set of all base64 keys that appear in readWrite.
-  const readWriteKeys = new Set(readWrite.map((e) => toCanonicalBase64(e.xdr)));
+  // Step 1: deduplicate within each array.
+  const dedupedReadWrite = deduplicateEntries(readWrite);
+  const dedupedReadOnly = deduplicateEntries(readOnly);
 
-  // Filter out readOnly entries whose canonical key is covered by readWrite.
-  const optimizedReadOnly = readOnly.filter(
+  // Step 2: build canonical key set from (deduplicated) readWrite.
+  const readWriteKeys = new Set(
+    dedupedReadWrite.map((e) => toCanonicalBase64(e.xdr)),
+  );
+
+  // Step 3: filter readOnly entries covered by readWrite.
+  const optimizedReadOnly = dedupedReadOnly.filter(
     (entry) => !readWriteKeys.has(toCanonicalBase64(entry.xdr)),
   );
 
-  const prunedCount = readOnly.length - optimizedReadOnly.length;
-  const removedCount = prunedCount;
-  const optimized = prunedCount > 0;
+  // Collect all removed entries (intra-array duplicates + RO∩RW).
+  const removedEntries: FootprintEntry[] = [];
 
-  // Estimate byte-fee savings: each pruned entry saves approximately
-  // BYTES_PER_ENTRY_ESTIMATE bytes worth of fees.
-  const estimatedByteFeeSavings = prunedCount * BYTES_PER_ENTRY_ESTIMATE;
+  // Intra-array duplicates from readOnly (originals minus deduped).
+  const originalROKeys = new Set<string>();
+  for (const entry of readOnly) {
+    const canon = toCanonicalBase64(entry.xdr);
+    if (originalROKeys.has(canon)) {
+      removedEntries.push(entry);
+    } else {
+      originalROKeys.add(canon);
+    }
+  }
+
+  // Intra-array duplicates from readWrite.
+  const originalRWKeys = new Set<string>();
+  for (const entry of readWrite) {
+    const canon = toCanonicalBase64(entry.xdr);
+    if (originalRWKeys.has(canon)) {
+      removedEntries.push(entry);
+    } else {
+      originalRWKeys.add(canon);
+    }
+  }
+
+  // readOnly entries pruned because they appear in readWrite.
+  const prunedCount = dedupedReadOnly.length - optimizedReadOnly.length;
+  for (const entry of dedupedReadOnly) {
+    if (readWriteKeys.has(toCanonicalBase64(entry.xdr))) {
+      removedEntries.push(entry);
+    }
+  }
+
+  const removedCount = readOnly.length - optimizedReadOnly.length;
+  const optimized =
+    removedCount > 0 || dedupedReadWrite.length < readWrite.length;
+
+  // Exact decoded byte savings: sum of actual XDR byte lengths.
+  const estimatedByteFeeSavings = removedEntries.reduce(
+    (sum, entry) => sum + Buffer.from(entry.xdr, "base64").length,
+    0,
+  );
 
   const stats: FootprintStats = {
     originalReadOnlyCount: readOnly.length,
@@ -97,7 +158,7 @@ export function optimizeFootprint(
 
   return {
     readOnly: optimizedReadOnly,
-    readWrite,
+    readWrite: dedupedReadWrite,
     optimized,
     rawFootprint: {
       readOnly,

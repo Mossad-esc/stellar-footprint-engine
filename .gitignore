@@ -25,6 +25,8 @@ Thumbs.db
 # Kiro / Cursor (local settings only, specs are tracked)
 .kiro/settings/
 .kiro/hooks/
+# Kiro (local settings, specs are tracked)
+.kiro/
 .claude/
 .cursor/
 .code/
@@ -42,6 +44,16 @@ snapshots/
 *.snap.new
 proptest-regressions/
 .vitest-cache/
+# Test snapshots / artifacts
+apps/contracts/*/test_snapshots/
+proptest-regressions/
+**/__snapshots__/
+*.snap
+
+# Issue #296–#299 housekeeping: local test-snapshot scratch dirs
+testsnapshot/
+test_snapshots/
+*.test-snapshot
 
 # JS / Node
 node_modules/
@@ -53,6 +65,11 @@ build/
 .cache/
 *.tsbuildinfo
 
+# Local tooling artifacts
+.vscode/
+*.har
+.eslintcache
+.pnpm-store/
 package-lock.json
 
 # Logs

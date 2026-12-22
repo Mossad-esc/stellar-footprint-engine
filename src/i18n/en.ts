@@ -14,7 +14,6 @@ export const en = {
   FORBIDDEN: "Forbidden",
   RATE_LIMIT_EXCEEDED: "Too many requests. Please try again later.",
   REQUEST_TIMEOUT: "Request timed out",
-  REQUEST_TIMED_OUT: "Request timed out",
   CONTENT_TYPE_INVALID: "Content-Type must be application/json",
   OPENAPI_SPEC_NOT_FOUND: "OpenAPI spec not found",
   INVALID_XDR: "Invalid XDR",
@@ -24,12 +23,20 @@ export const en = {
   INVALID_LEDGER_SEQUENCE: "ledgerSequence must be a positive integer",
   BATCH_SIZE_EXCEEDED: "Batch size exceeded maximum allowed limit",
   TRANSACTION_MISSING_SOROBAN_OPERATION:
-    "Transaction must contain a Soroban operation (invokeHostFunction).",
+    "Transaction must contain a Soroban operation (invokeHostFunction, extendFootprintTtl, or restoreFootprint).",
+  INVALID_OPERATION_COUNT:
+    "Soroban transactions must contain exactly one Soroban operation",
   RPC_SIMULATION_ERROR: "Transaction simulation failed",
   SIMULATION_RESTORE_REQUIRED: "Simulation requires ledger entry restoration",
   SIMULATION_DATA_MISSING: "Simulation data is missing",
   RESOURCE_LIMIT_EXCEEDED: "Soroban resource limit exceeded",
+  DEPENDENCY_FAILED: "A dependency transaction did not succeed",
   CIRCUIT_OPEN: "Service temporarily unavailable. Please retry later.",
   JOB_NOT_FOUND: "Webhook job not found",
   UNAUTHORIZED: "Unauthorized",
+  XDR_DEPTH_EXCEEDED: "XDR recursion depth or node limit exceeded",
+  INVALID_CONTRACT_ID:
+    "Invalid contract ID: must be a valid Stellar contract StrKey",
+  PAYLOAD_TOO_LARGE: "Payload Too Large",
+  RPC_PAYLOAD_TOO_LARGE: "RPC response payload exceeded maximum allowed size",
 } as const;

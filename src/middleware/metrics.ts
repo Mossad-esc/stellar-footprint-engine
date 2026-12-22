@@ -170,20 +170,50 @@ const singleflightPendingGauge = new client.Gauge({
   registers: [register],
 });
 
+// ---------------------------------------------------------------------------
+// Adaptive Request Hedging metrics (#hedging)
+// ---------------------------------------------------------------------------
+
+/**
+ * Tracks hedged RPC requests.
+ *
+ * Labels:
+ *   result = "dispatched" — a speculative backup request was sent because the
+ *                           primary exceeded HEDGE_DELAY_MS.
+ *   result = "won"        — the hedged (backup) request resolved first.
+ */
+const rpcHedgedRequestsTotal = new client.Counter({
+  name: "rpc_hedged_requests_total",
+  help: "Total number of hedged RPC requests dispatched and their win rate",
+  labelNames: ["result"],
+  registers: [register],
+});
+
+// Rate limiter fallback metric (#327)
+const rateLimiterFallbackTotal = new client.Counter({
+  name: "rate_limiter_fallback_total",
+  help: "Total number of times the rate limiter fell back due to Redis or store errors",
+  registers: [register],
+});
+
 // Middleware to track HTTP metrics
 export function metricsMiddleware(
   req: Request,
   res: Response,
   next: NextFunction,
 ): void {
-  const start = Date.now();
+  const start = process.hrtime.bigint();
 
   res.on("finish", () => {
-    const duration = (Date.now() - start) / 1000;
-    const route = req.route?.path || req.path;
-    const isSimulateRoute = route.includes("/simulate");
+    const duration = Number(process.hrtime.bigint() - start) / 1_000_000_000;
+    const route = req.route ? `${req.baseUrl}${req.route.path}` : "unmatched";
+    const rawNetwork = req.body?.network;
     const network =
-      isSimulateRoute && req.body?.network ? (req.body.network as string) : "";
+      typeof rawNetwork === "string" && rawNetwork.length > 0
+        ? ALLOWED_NETWORKS.has(rawNetwork)
+          ? rawNetwork
+          : "unknown"
+        : "";
 
     httpRequestsTotal.inc({
       method: req.method,
@@ -207,14 +237,28 @@ export function metricsMiddleware(
 
 // Metrics tracking functions
 export const metrics = {
-  recordCacheHit: (cacheType: string = "simulation") => {
+  recordCacheHit: (
+    cacheType: string = "simulation",
+    tier: CacheTier = "memory",
+  ) => {
     cacheHitsTotal.inc({ cache_type: cacheType });
-    cacheOperationsTotal.inc({ tier: "memory", operation: "get", status: "hit" });
+    cacheOperationsTotal.inc({
+      tier,
+      operation: "get",
+      status: "hit",
+    });
   },
 
-  recordCacheMiss: (cacheType: string = "simulation") => {
+  recordCacheMiss: (
+    cacheType: string = "simulation",
+    tier: CacheTier = "memory",
+  ) => {
     cacheMissesTotal.inc({ cache_type: cacheType });
-    cacheOperationsTotal.inc({ tier: "memory", operation: "get", status: "miss" });
+    cacheOperationsTotal.inc({
+      tier,
+      operation: "get",
+      status: "miss",
+    });
   },
 
   recordL1Hit: (cacheType: string = "simulation") => {
@@ -303,6 +347,18 @@ export const metrics = {
   recordFootprintEntries: (readOnly: number, readWrite: number) => {
     footprintEntriesHistogram.observe({ type: "read_only" }, readOnly);
     footprintEntriesHistogram.observe({ type: "read_write" }, readWrite);
+  },
+
+  /**
+   * Increment the hedged-request counter.
+   * @param result - "dispatched" when a hedge is fired; "won" when it resolves first.
+   */
+  recordHedgedRequest: (result: "dispatched" | "won") => {
+    rpcHedgedRequestsTotal.inc({ result });
+  },
+
+  recordRateLimiterFallback: () => {
+    rateLimiterFallbackTotal.inc();
   },
 
   getMetrics: async (): Promise<string> => {

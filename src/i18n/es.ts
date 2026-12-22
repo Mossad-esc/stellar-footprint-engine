@@ -25,14 +25,24 @@ export const es = {
   INVALID_LEDGER_SEQUENCE: "ledgerSequence debe ser un entero positivo",
   BATCH_SIZE_EXCEEDED: "El tamaño del lote superó el límite máximo permitido",
   TRANSACTION_MISSING_SOROBAN_OPERATION:
-    "La transacción debe contener una operación Soroban (invokeHostFunction).",
+    "La transacción debe contener una operación Soroban (invokeHostFunction, extendFootprintTtl o restoreFootprint).",
+  INVALID_OPERATION_COUNT:
+    "Las transacciones Soroban deben contener exactamente una operación Soroban",
   RPC_SIMULATION_ERROR: "La simulación de la transacción falló",
   SIMULATION_RESTORE_REQUIRED:
     "La simulación requiere restauración de entradas del ledger",
   SIMULATION_DATA_MISSING: "Faltan datos de simulación",
   RESOURCE_LIMIT_EXCEEDED: "Se superó el límite de recursos de Soroban",
+  DEPENDENCY_FAILED:
+    "Una transacción de dependencia no se completó correctamente",
   CIRCUIT_OPEN:
     "Servicio temporalmente no disponible. Por favor, reintente más tarde.",
   JOB_NOT_FOUND: "Trabajo de webhook no encontrado",
   UNAUTHORIZED: "No autorizado",
+  XDR_DEPTH_EXCEEDED: "Se superó el límite de profundidad o nodos de XDR",
+  INVALID_CONTRACT_ID:
+    "ID de contrato inválido: debe ser un StrKey de contrato Stellar válido",
+  PAYLOAD_TOO_LARGE: "Carga demasiado grande",
+  RPC_PAYLOAD_TOO_LARGE:
+    "La carga de respuesta RPC superó el tamaño máximo permitido",
 } as const;

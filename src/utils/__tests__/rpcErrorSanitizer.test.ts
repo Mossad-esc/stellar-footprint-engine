@@ -139,12 +139,12 @@ describe("sanitizeRpcError", () => {
           message: "failed to decode transaction XDR",
         },
       };
-      expect(sanitizeRpcError(jsonRpcError)).toBe(
-        "Invalid transaction XDR provided.",
-      );
-      expect(sanitizeRpcError(JSON.stringify(jsonRpcError))).toBe(
-        "Invalid transaction XDR provided.",
-      );
+      expect(sanitizeRpcError(jsonRpcError)).toEqual({
+        message: "Invalid transaction XDR provided.",
+      });
+      expect(sanitizeRpcError(JSON.stringify(jsonRpcError))).toEqual({
+        message: "Invalid transaction XDR provided.",
+      });
     });
 
     it("handles raw HTML error page from Cloudflare proxy without leaking markup", () => {
@@ -154,11 +154,11 @@ describe("sanitizeRpcError", () => {
   <body><h1>502 Bad Gateway</h1><p>Ray ID: 8a1b2c3d4e5f</p></body>
 </html>`;
       const result = sanitizeRpcError(htmlPage);
-      expect(result).toBe(
-        "RPC service returned an unexpected error. Please try again.",
-      );
-      expect(result).not.toContain("<html");
-      expect(result).not.toContain("Cloudflare");
+      expect(result).toEqual({
+        message: "RPC service returned an unexpected error. Please try again.",
+      });
+      expect(result.message).not.toContain("<html");
+      expect(result.message).not.toContain("Cloudflare");
     });
 
     it("handles Axios network timeout error (ETIMEDOUT)", () => {
@@ -166,11 +166,15 @@ describe("sanitizeRpcError", () => {
         isAxiosError: true,
         code: "ETIMEDOUT",
         message: "timeout of 10000ms exceeded",
-        config: { url: "https://internal-rpc.example.com/v1/secretkey1234567890" },
+        config: {
+          url: "https://internal-rpc.example.com/v1/secretkey1234567890",
+        },
       };
       const result = sanitizeRpcError(axiosTimeout);
-      expect(result).toBe("RPC network error. Please try again.");
-      expect(result).not.toContain("internal-rpc");
+      expect(result).toEqual({
+        message: "RPC network error. Please try again.",
+      });
+      expect(result.message).not.toContain("internal-rpc");
     });
 
     it("handles Stellar Core host panic error with nested diagnostic events", () => {
@@ -183,7 +187,8 @@ describe("sanitizeRpcError", () => {
             {
               event: {
                 type: "diagnostic",
-                contractId: "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
+                contractId:
+                  "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
                 topics: ["fn_call"],
               },
             },
@@ -191,20 +196,73 @@ describe("sanitizeRpcError", () => {
         },
       };
       const result = sanitizeRpcError(hostPanic);
-      expect(result).toBe("Contract execution failed during simulation.");
-      expect(result).not.toContain("soroban-env-host");
-      expect(result).not.toContain("diagnosticEvents");
+      expect(result).toEqual({
+        message: "Contract execution failed during simulation.",
+      });
+      expect(result.message).not.toContain("soroban-env-host");
+      expect(result.message).not.toContain("diagnosticEvents");
     });
 
     it("handles malformed error object missing message property", () => {
-      expect(sanitizeRpcError({})).toBe("An unexpected RPC error occurred.");
-      expect(sanitizeRpcError({ status: 500 })).toBe(
-        "An unexpected RPC error occurred.",
-      );
-      expect(sanitizeRpcError(null)).toBe("An unexpected RPC error occurred.");
-      expect(sanitizeRpcError(undefined)).toBe(
-        "An unexpected RPC error occurred.",
-      );
+      expect(sanitizeRpcError({})).toEqual({
+        message: "An unexpected RPC error occurred.",
+      });
+      expect(sanitizeRpcError({ status: 500 })).toEqual({
+        message: "An unexpected RPC error occurred.",
+      });
+      expect(sanitizeRpcError(null)).toEqual({
+        message: "An unexpected RPC error occurred.",
+      });
+      expect(sanitizeRpcError(undefined)).toEqual({
+        message: "An unexpected RPC error occurred.",
+      });
+    });
+  });
+
+  // Security & cycle guard (#334)
+  describe("URL credential/port/query, IP scrubbing, and cycle guard (#334)", () => {
+    it("strips full URL including credentials, host, IP, port, path, and query string", () => {
+      const raw = "https://user:pass@10.0.0.5:8000/v1/abc?key=secret";
+      const result = sanitizeRpcError(raw);
+      expect(result.message).not.toContain("user");
+      expect(result.message).not.toContain("pass");
+      expect(result.message).not.toContain("10.0.0.5");
+      expect(result.message).not.toContain("8000");
+      expect(result.message).not.toContain("abc");
+      expect(result.message).not.toContain("key=secret");
+      expect(result.message).toBe("An unexpected RPC error occurred.");
+    });
+
+    it("scrubs standalone IPv4 and IPv6 addresses", () => {
+      const v4 = sanitizeRpcError("Failed connecting to 192.168.1.42:8080");
+      expect(v4.message).not.toContain("192.168.1.42");
+      expect(v4.message).not.toContain("8080");
+
+      const v6 = sanitizeRpcError("Failed connecting to [fe80::1]:9000");
+      expect(v6.message).not.toContain("fe80::1");
+      expect(v6.message).not.toContain("9000");
+    });
+
+    it("caps unrecognized fallback messages", () => {
+      const longMsg = "x".repeat(500);
+      const result = sanitizeRpcError(longMsg);
+      expect(result.message.length).toBeLessThanOrEqual(203);
+    });
+
+    it("handles circular error objects without throwing RangeError", () => {
+      const circular: Record<string, unknown> = {};
+      circular.error = circular;
+      expect(() => sanitizeRpcError(circular)).not.toThrow();
+      expect(sanitizeRpcError(circular)).toEqual({
+        message: "An unexpected RPC error occurred.",
+      });
+
+      const axiosCircular: Record<string, unknown> = { response: {} };
+      (axiosCircular.response as Record<string, unknown>).data = axiosCircular;
+      expect(() => sanitizeRpcError(axiosCircular)).not.toThrow();
+      expect(sanitizeRpcError(axiosCircular)).toEqual({
+        message: "An unexpected RPC error occurred.",
+      });
     });
   });
 });

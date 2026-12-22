@@ -1,11 +1,15 @@
+import crypto from "crypto";
+import fs from "fs";
 import path from "path";
 
-import { Network } from "@config/stellar";
+import { Network, getNetworkConfig } from "@config/stellar";
 import metrics from "@middleware/metrics";
 import {
+  ALLOW_CACHE_FALLBACK,
   getCache,
   getCacheStatus,
   invalidateContractCache,
+  isCacheFallbackEnabled,
 } from "@services/cache";
 import { decodeXdr, type XdrType } from "@services/decoder";
 import {
@@ -13,11 +17,15 @@ import {
   estimateFeeDetailed,
   type FeeEstimateOptions,
 } from "@services/feeEstimator";
-import { footprintDiff, type FootprintInput } from "@services/footprintDiff";
+import {
+  footprintDiff,
+  formatDiffAsMarkdown,
+  type FootprintInput,
+} from "@services/footprintDiff";
 import { calculateFootprintStats } from "@services/footprintExtractor";
-import { getNetworkStatus, getNetworkLimits } from "@services/networkStatus";
+import { getNetworkStatus } from "@services/networkStatus";
 import { buildRestoreTransaction } from "@services/restorer";
-import { fetchContractTtl } from "@services/rpcClient";
+import { fetchContractTtl, getRpcStats } from "@services/rpcClient";
 import {
   simulateTransaction,
   simulateDryRun as analyzeDryRun,
@@ -33,10 +41,12 @@ import {
   InvalidWebhookUrlError,
   retryDeadLetter,
 } from "@services/webhook";
+import * as StellarSdk from "@stellar/stellar-sdk";
 import { AppError } from "@utils/AppError";
 import { rpcCircuitBreaker } from "@utils/circuitBreaker";
 import { validateXdrInput } from "@utils/validateXdrInput";
 import { Request, Response, NextFunction } from "express";
+import * as YAML from "yaml";
 
 import { version } from "../../package.json";
 import { env } from "../config/env";
@@ -55,6 +65,8 @@ import {
   DecodeQuerySchema,
   SimulateHistoryQuerySchema,
   NetworkStatusQuerySchema,
+  SimulateBatchStreamQuerySchema,
+  FootprintDiffQuerySchema,
   DecodeBatchBodySchema,
   ContractTtlParamsSchema,
   ContractTtlQuerySchema,
@@ -67,7 +79,7 @@ export function supportedNetworks(_req: Request, res: Response): void {
   if (process.env.TESTNET_RPC_URL) networks.push("testnet");
   if (process.env.MAINNET_RPC_URL) networks.push("mainnet");
   if (process.env.FUTURENET_RPC_URL) networks.push("futurenet");
-  res.status(HTTP_STATUS.OK).json({ networks });
+  res.status(HTTP_STATUS.OK).json({ success: true, networks });
 }
 
 export function health(_req: Request, res: Response): void {
@@ -97,11 +109,19 @@ export async function readiness(
     const checks: Record<string, { status: string; details?: unknown }> = {};
 
     // Check Redis/Cache
-    let cacheFallbackEnabled = false;
+    let cacheFallbackEnabled = isCacheFallbackEnabled
+      ? isCacheFallbackEnabled()
+      : ALLOW_CACHE_FALLBACK;
     try {
       const cache = getCache();
-      const status = getCacheStatus();
-      cacheFallbackEnabled = status.fallbackEnabled;
+      const status = getCacheStatus?.() ?? {
+        backend: cache.backend,
+        redis: "disabled" as const,
+        fallbackEnabled: cacheFallbackEnabled,
+      };
+      cacheFallbackEnabled = isCacheFallbackEnabled
+        ? isCacheFallbackEnabled()
+        : status.fallbackEnabled;
 
       const testKey = "__health_check__";
       const testValue = Date.now().toString();
@@ -119,11 +139,12 @@ export async function readiness(
             : "unhealthy",
         details: {
           backend: cache.backend,
-          redisStatus: status.redisStatus,
+          redisStatus: status.redis,
           fallbackEnabled: status.fallbackEnabled,
         },
       };
     } catch (err) {
+      cacheDegraded = true;
       checks.cache = {
         status: cacheFallbackEnabled ? "degraded" : "unhealthy",
         details: {
@@ -150,10 +171,19 @@ export async function readiness(
     const anyDegraded = Object.values(checks).some(
       (check) => check.status === "degraded",
     );
+    const anyDegraded =
+      cacheDegraded && checks.rpcCircuitBreaker.status === "healthy";
 
     if (allHealthy) {
       res.status(HTTP_STATUS.OK).json({
-        status: anyDegraded ? "ready (degraded)" : "ready",
+        status: "ready",
+        checks,
+        timestamp: new Date().toISOString(),
+      });
+    } else if (anyDegraded) {
+      // Cache is degraded but RPC is healthy — service is functional via fallback
+      res.status(HTTP_STATUS.OK).json({
+        status: "degraded",
         checks,
         timestamp: new Date().toISOString(),
       });
@@ -182,6 +212,21 @@ export async function simulate(
     dryRun?: boolean;
   };
 
+  // Validate dryRun query parameter if provided
+  if (
+    req.query.dryRun !== undefined &&
+    req.query.dryRun !== "true" &&
+    req.query.dryRun !== "false"
+  ) {
+    return next(
+      new AppError(
+        "Invalid dryRun parameter: must be 'true' or 'false'",
+        HTTP_STATUS.BAD_REQUEST,
+        ErrorCode.INVALID_QUERY_PARAMETERS,
+      ),
+    );
+  }
+
   // Check for dryRun flag in query params or body
   const isDryRun = req.query.dryRun === "true" || dryRun === true;
 
@@ -192,7 +237,9 @@ export async function simulate(
 
   const xdrCheck = validateXdrInput(xdr);
   if (!xdrCheck.valid) {
-    return next(new AppError(xdrCheck.error!, HTTP_STATUS.BAD_REQUEST));
+    return next(
+      new AppError(xdrCheck.error!, HTTP_STATUS.BAD_REQUEST, xdrCheck.code),
+    );
   }
 
   const xdrValue = xdr!;
@@ -214,6 +261,20 @@ export async function simulate(
         new AppError(
           ERROR_MESSAGES.INVALID_LEDGER_SEQUENCE,
           HTTP_STATUS.BAD_REQUEST,
+        ),
+      );
+    }
+  }
+
+  // #288: validate maxLedgerAge when provided
+  if (maxLedgerAge !== undefined) {
+    const parsedMaxLedgerAge = Number(maxLedgerAge);
+    if (!Number.isInteger(parsedMaxLedgerAge) || parsedMaxLedgerAge <= 0) {
+      return next(
+        new AppError(
+          "maxLedgerAge must be a positive integer",
+          HTTP_STATUS.BAD_REQUEST,
+          ErrorCode.INVALID_QUERY_PARAMETERS,
         ),
       );
     }
@@ -266,15 +327,24 @@ export async function simulate(
       // ignore — never block the request for a metrics failure
     }
 
-    void simulateTransaction(xdrValue, net, undefined, ledgerSequence, maxLedgerAge)
+    void simulateTransaction(
+      xdrValue,
+      net,
+      undefined,
+      ledgerSequence,
+      ...(maxLedgerAge !== undefined ? ([maxLedgerAge] as const) : []),
+    )
       .then((result) => {
         const duration = (Date.now() - start) / 1000;
         metrics.recordSimulation(net, result.success);
         metrics.recordSimulationDuration(net, duration);
         return deliverWebhook(jobId, result);
       })
-      .catch(() => {
-        metrics.recordSimulation(net, false);
+      .catch((err: unknown) => {
+        // Only fail the job on webhook delivery error; do not double-count simulation metrics.
+        if ((err as { isSimulationError?: boolean })?.isSimulationError) {
+          metrics.recordSimulation(net, false);
+        }
         failJob(jobId);
       })
       .finally(() => {
@@ -305,7 +375,7 @@ export async function simulate(
       net,
       res.locals.abortSignal,
       ledgerSequence,
-      maxLedgerAge,
+      ...(maxLedgerAge !== undefined ? ([maxLedgerAge] as const) : []),
     );
     const duration = (Date.now() - start) / 1000;
     metrics.recordSimulation(net, result.success);
@@ -387,14 +457,79 @@ export async function simulateBatch(
   metrics.incrementActiveSimulations();
 
   try {
-    const tasks = transactions.map(({ xdr, ledgerSequence }, index) => () => {
-      if (!xdr) return Promise.reject(new Error(ERROR_MESSAGES.MISSING_XDR));
+    const tasks = transactions.map((item, index) => () => {
+      // #289: guard null/non-object elements before destructuring
+      if (item === null || typeof item !== "object" || Array.isArray(item)) {
+        return Promise.reject(
+          Object.assign(
+            new AppError(
+              "Each transaction must be a non-null object with an xdr field",
+              HTTP_STATUS.BAD_REQUEST,
+              ErrorCode.BAD_REQUEST,
+            ),
+            { batchIndex: index },
+          ),
+        );
+      }
+
+      const { xdr, ledgerSequence } = item as {
+        xdr?: unknown;
+        ledgerSequence?: unknown;
+      };
+
+      // #289: validate xdr per item using validateXdrInput
+      const xdrCheck = validateXdrInput(xdr);
+      if (!xdrCheck.valid) {
+        return Promise.reject(
+          Object.assign(
+            new AppError(
+              xdrCheck.error!,
+              HTTP_STATUS.BAD_REQUEST,
+              ErrorCode.MISSING_XDR,
+            ),
+            { batchIndex: index },
+          ),
+        );
+      }
+
+      // #289: validate ledgerSequence when provided
+      if (ledgerSequence !== undefined) {
+        if (
+          !Number.isInteger(ledgerSequence) ||
+          (ledgerSequence as number) <= 0
+        ) {
+          return Promise.reject(
+            Object.assign(
+              new AppError(
+                ERROR_MESSAGES.INVALID_LEDGER_SEQUENCE,
+                HTTP_STATUS.BAD_REQUEST,
+                ErrorCode.INVALID_LEDGER_SEQUENCE,
+              ),
+              { batchIndex: index },
+            ),
+          );
+        }
+      }
+
+      const xdrValue = xdr as string;
+      const start = Date.now();
+
       return simulateTransaction(
-        xdr as string,
+        xdrValue,
         net,
         res.locals.abortSignal,
-        ledgerSequence,
-      ).then((result) => ({ index, ...result }));
+        ledgerSequence as number | undefined,
+      ).then((result) => {
+        // #289: emit metrics per item
+        const duration = (Date.now() - start) / 1000;
+        try {
+          metrics.recordXdrBytes(Buffer.from(xdrValue, "base64").length);
+        } catch {
+          // ignore metrics failures
+        }
+        metrics.recordSimulationDuration(net, duration);
+        return { index, ...result };
+      });
     });
 
     const settled: PromiseSettledResult<{
@@ -513,6 +648,10 @@ export async function networkStatus(
     const response: ResponseEnvelope = { success: true, data: status };
     res.status(HTTP_STATUS.OK).json(response);
   } catch (err: unknown) {
+    if (err instanceof AppError) {
+      next(err);
+      return;
+    }
     const message =
       err instanceof Error ? err.message : ERROR_MESSAGES.UNEXPECTED_ERROR;
     next(new AppError(message, HTTP_STATUS.INTERNAL_SERVER_ERROR));
@@ -524,37 +663,9 @@ export async function footprintDiffController(
   res: Response,
   next: NextFunction,
 ): Promise<void> {
-  const { before, after } = req.body as {
-    before?: FootprintInput;
-    after?: FootprintInput;
-  };
+  if (!validateBody(FootprintDiffBodySchema, req, res)) return;
 
-  if (!before || !after) {
-    return next(
-      new AppError(
-        "Missing required fields: before and after",
-        HTTP_STATUS.BAD_REQUEST,
-      ),
-    );
-  }
-
-  if (!Array.isArray(before.readOnly) || !Array.isArray(before.readWrite)) {
-    return next(
-      new AppError(
-        "Invalid before footprint: readOnly and readWrite must be arrays",
-        HTTP_STATUS.BAD_REQUEST,
-      ),
-    );
-  }
-
-  if (!Array.isArray(after.readOnly) || !Array.isArray(after.readWrite)) {
-    return next(
-      new AppError(
-        "Invalid after footprint: readOnly and readWrite must be arrays",
-        HTTP_STATUS.BAD_REQUEST,
-      ),
-    );
-  }
+  const { before, after } = req.body;
 
   const queryValidation = validateQuery(FootprintDiffQuerySchema, req.query);
   if (!queryValidation.success) {
@@ -585,6 +696,10 @@ export async function footprintDiffController(
     };
     res.status(HTTP_STATUS.OK).json(response);
   } catch (err: unknown) {
+    if (err instanceof AppError) {
+      next(err);
+      return;
+    }
     const message =
       err instanceof Error ? err.message : ERROR_MESSAGES.UNEXPECTED_ERROR;
     next(new AppError(message, HTTP_STATUS.INTERNAL_SERVER_ERROR));
@@ -631,6 +746,10 @@ export async function validate(
     };
     res.status(HTTP_STATUS.OK).json(response);
   } catch (err: unknown) {
+    if (err instanceof AppError) {
+      next(err);
+      return;
+    }
     const message =
       err instanceof Error ? err.message : ERROR_MESSAGES.UNEXPECTED_ERROR;
     next(new AppError(message, HTTP_STATUS.INTERNAL_SERVER_ERROR));
@@ -646,7 +765,9 @@ export async function restore(
 
   const xdrCheck = validateXdrInput(xdr);
   if (!xdrCheck.valid) {
-    return next(new AppError(xdrCheck.error!, HTTP_STATUS.BAD_REQUEST));
+    return next(
+      new AppError(xdrCheck.error!, HTTP_STATUS.BAD_REQUEST, xdrCheck.code),
+    );
   }
 
   if (
@@ -667,6 +788,10 @@ export async function restore(
     const response: ResponseEnvelope = { success: true, data: result };
     res.status(HTTP_STATUS.OK).json(response);
   } catch (err: unknown) {
+    if (err instanceof AppError) {
+      next(err);
+      return;
+    }
     const message =
       err instanceof Error ? err.message : ERROR_MESSAGES.UNEXPECTED_ERROR;
     next(new AppError(message, HTTP_STATUS.INTERNAL_SERVER_ERROR));
@@ -685,6 +810,10 @@ export async function invalidateCache(
       .status(HTTP_STATUS.OK)
       .json({ message: "Cache invalidated", backend: cache.backend });
   } catch (err: unknown) {
+    if (err instanceof AppError) {
+      next(err);
+      return;
+    }
     const message =
       err instanceof Error ? err.message : ERROR_MESSAGES.UNEXPECTED_ERROR;
     next(new AppError(message, HTTP_STATUS.INTERNAL_SERVER_ERROR));
@@ -697,6 +826,31 @@ export async function invalidateContractCacheController(
   next: NextFunction,
 ): Promise<void> {
   try {
+    const adminKey = process.env.ADMIN_API_KEY;
+    if (adminKey) {
+      const provided =
+        (req.headers["x-admin-key"] as string | undefined) ??
+        req.headers.authorization?.replace(/^Bearer\s+/i, "");
+      if (!provided) {
+        return next(
+          new AppError(
+            "Admin credentials required",
+            HTTP_STATUS.UNAUTHORIZED,
+            ErrorCode.UNAUTHORIZED,
+          ),
+        );
+      }
+      if (provided !== adminKey) {
+        return next(
+          new AppError(
+            "Invalid admin credentials",
+            HTTP_STATUS.FORBIDDEN,
+            ErrorCode.FORBIDDEN,
+          ),
+        );
+      }
+    }
+
     const { contractId } = req.params as { contractId?: string };
     if (!contractId || contractId.trim() === "") {
       return next(
@@ -712,6 +866,7 @@ export async function invalidateContractCacheController(
         new AppError(
           "Invalid contract ID: must be a valid Stellar contract StrKey",
           HTTP_STATUS.BAD_REQUEST,
+          ErrorCode.INVALID_CONTRACT_ID,
         ),
       );
     }
@@ -722,6 +877,10 @@ export async function invalidateContractCacheController(
       purgedKeysCount: count,
     });
   } catch (err: unknown) {
+    if (err instanceof AppError) {
+      next(err);
+      return;
+    }
     const message =
       err instanceof Error ? err.message : ERROR_MESSAGES.UNEXPECTED_ERROR;
     next(new AppError(message, HTTP_STATUS.INTERNAL_SERVER_ERROR));
@@ -869,13 +1028,17 @@ export async function estimateFeeController(
     const check = validateXdrInput(xdr);
     if (!check.valid)
       return next(
-        new AppError(check.error ?? "Invalid XDR", HTTP_STATUS.BAD_REQUEST),
+        new AppError(
+          check.error ?? "Invalid XDR",
+          HTTP_STATUS.BAD_REQUEST,
+          check.code,
+        ),
       );
     if (maintenance) {
       try {
         const parsed = StellarSdk.TransactionBuilder.fromXDR(
           xdr,
-          NETWORK_PASSPHRASES[net],
+          getNetworkConfig(net).networkPassphrase,
         );
         const inner =
           parsed instanceof StellarSdk.FeeBumpTransaction
@@ -915,6 +1078,10 @@ export async function estimateFeeController(
     );
     res.status(HTTP_STATUS.OK).json(result);
   } catch (err: unknown) {
+    if (err instanceof AppError) {
+      next(err);
+      return;
+    }
     const message =
       err instanceof Error ? err.message : ERROR_MESSAGES.UNEXPECTED_ERROR;
     next(new AppError(message, HTTP_STATUS.INTERNAL_SERVER_ERROR));
@@ -935,8 +1102,9 @@ export function decode(req: Request, res: Response, next: NextFunction): void {
   }
 
   const { xdr, type = "transaction" } = validation.data;
+  const normalizedXdr = xdr.replace(/ /g, "+");
 
-  const xdrCheck = validateXdrInput(xdr);
+  const xdrCheck = validateXdrInput(normalizedXdr);
   if (!xdrCheck.valid) {
     return next(new AppError(xdrCheck.error!, HTTP_STATUS.BAD_REQUEST));
   }
@@ -956,7 +1124,7 @@ export function decode(req: Request, res: Response, next: NextFunction): void {
     );
   }
 
-  const result = decodeXdr(xdr!, type as XdrType);
+  const result = decodeXdr(normalizedXdr, type as XdrType);
 
   if (!result.success) {
     return next(
@@ -1006,17 +1174,26 @@ export async function costBreakdownController(
     const result = await estimateFeeDetailed(cpuInsns, memBytes, net);
     res.status(HTTP_STATUS.OK).json(result);
   } catch (err: unknown) {
+    if (err instanceof AppError) {
+      next(err);
+      return;
+    }
     const message =
       err instanceof Error ? err.message : ERROR_MESSAGES.UNEXPECTED_ERROR;
     next(new AppError(message, HTTP_STATUS.INTERNAL_SERVER_ERROR));
   }
 }
 
-export function openApiSpec(req: Request, res: Response): void {
-  const fs = require("fs") as typeof import("fs");
-  const YAML = require("yaml") as { parse: (s: string) => unknown };
-  const specPath = path.join(__dirname, "..", "..", "openapi.yaml");
-  if (!fs.existsSync(specPath)) {
+// ---------------------------------------------------------------------------
+// Issue #294 — Memoized OpenAPI spec: 0 fs reads after first load in production;
+// re-read only when mtime changes in non-production environments.
+// ---------------------------------------------------------------------------
+
+let _openApiCache: { json: unknown; mtime: number } | null = null;
+const _openApiSpecPath = path.join(__dirname, "..", "..", "openapi.yaml");
+
+export function openApiSpec(_req: Request, res: Response): void {
+  if (!fs.existsSync(_openApiSpecPath)) {
     res.status(404).json({
       success: false,
       error: "OpenAPI spec not found",
@@ -1024,7 +1201,23 @@ export function openApiSpec(req: Request, res: Response): void {
     });
     return;
   }
-  res.json(YAML.parse(fs.readFileSync(specPath, "utf8")));
+
+  if (env.NODE_ENV === "production") {
+    // In production: cache forever after first load — no further fs reads.
+    if (!_openApiCache) {
+      const raw = fs.readFileSync(_openApiSpecPath, "utf8");
+      _openApiCache = { json: YAML.parse(raw), mtime: 0 };
+    }
+  } else {
+    // In non-production: invalidate when the file's mtime changes.
+    const mtime = fs.statSync(_openApiSpecPath).mtimeMs;
+    if (!_openApiCache || _openApiCache.mtime !== mtime) {
+      const raw = fs.readFileSync(_openApiSpecPath, "utf8");
+      _openApiCache = { json: YAML.parse(raw), mtime };
+    }
+  }
+
+  res.json(_openApiCache.json);
 }
 
 // ---------------------------------------------------------------------------
@@ -1040,7 +1233,9 @@ export function simulateDryRun(
 
   const xdrCheck = validateXdrInput(xdr);
   if (!xdrCheck.valid) {
-    return next(new AppError(xdrCheck.error!, HTTP_STATUS.BAD_REQUEST));
+    return next(
+      new AppError(xdrCheck.error!, HTTP_STATUS.BAD_REQUEST, xdrCheck.code),
+    );
   }
 
   const net = (network as Network) || DEFAULT_NETWORK;
@@ -1116,7 +1311,7 @@ export function getSimulateHistory(
     const { limit, offset, status } = validation.data;
 
     const now = Date.now();
-    let raw = (historyStore.get(ip) ?? []).filter((e) => e.expiresAt > now);
+    const raw = (historyStore.get(ip) ?? []).filter((e) => e.expiresAt > now);
     let entries = raw.map((e) => e.entry).reverse();
     if (status === "success") entries = entries.filter((e) => e.success);
     if (status === "failed") entries = entries.filter((e) => !e.success);
@@ -1128,16 +1323,28 @@ export function getSimulateHistory(
 
     res.status(HTTP_STATUS.OK).json({ page, limit, total, hasMore, data });
   } catch (err: unknown) {
+    if (err instanceof AppError) {
+      next(err);
+      return;
+    }
     const message =
       err instanceof Error ? err.message : ERROR_MESSAGES.UNEXPECTED_ERROR;
     next(new AppError(message, HTTP_STATUS.INTERNAL_SERVER_ERROR));
   }
 }
 
-export async function rpcGateway(req: Request, res: Response, next: NextFunction): Promise<void> {
+export async function rpcGateway(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
   const { jsonrpc, id, method, params } = req.body ?? {};
   if (jsonrpc !== "2.0" || id === undefined) {
-    res.status(400).json({ jsonrpc: "2.0", id: id ?? null, error: { code: -32600, message: "Invalid Request" } });
+    res.status(400).json({
+      jsonrpc: "2.0",
+      id: id ?? null,
+      error: { code: -32600, message: "Invalid Request" },
+    });
     return;
   }
   try {
@@ -1153,13 +1360,21 @@ export async function rpcGateway(req: Request, res: Response, next: NextFunction
     }
     if (method === "decodeXdr") {
       const [xdr, type] = params ?? [];
-      const result = decodeXdr(xdr, (type as any) || "transaction");
+      const result = decodeXdr(xdr, (type as XdrType) || "transaction");
       res.json({ jsonrpc: "2.0", id, result });
       return;
     }
-    res.status(400).json({ jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found" } });
+    res.status(400).json({
+      jsonrpc: "2.0",
+      id,
+      error: { code: -32601, message: "Method not found" },
+    });
   } catch (err) {
-    res.status(400).json({ jsonrpc: "2.0", id, error: { code: -32602, message: (err as Error).message } });
+    res.status(400).json({
+      jsonrpc: "2.0",
+      id,
+      error: { code: -32602, message: (err as Error).message },
+    });
   }
 }
 // ---------------------------------------------------------------------------
@@ -1291,9 +1506,26 @@ export function getSimulationJob(
     return next(new AppError("Webhook job not found", HTTP_STATUS.NOT_FOUND));
   }
 
+  // Redact query parameters and userinfo from webhookUrl before returning.
+  let safeWebhookUrl: string = job.webhookUrl;
+  try {
+    const parsed = new URL(job.webhookUrl);
+    // Remove credentials
+    parsed.username = "";
+    parsed.password = "";
+    // Replace query string with a placeholder if present
+    if (parsed.search) {
+      parsed.search = "?[redacted]";
+    }
+    safeWebhookUrl = parsed.toString();
+  } catch {
+    // If URL parsing fails, omit the value entirely
+    safeWebhookUrl = "[redacted]";
+  }
+
   const response: ResponseEnvelope = {
     success: true,
-    data: job,
+    data: { ...job, webhookUrl: safeWebhookUrl },
   };
   res.status(HTTP_STATUS.OK).json(response);
 }
@@ -1323,6 +1555,10 @@ export function rpcStatus(
     const stats = getRpcStats();
     res.status(HTTP_STATUS.OK).json({ success: true, data: stats });
   } catch (err: unknown) {
+    if (err instanceof AppError) {
+      next(err);
+      return;
+    }
     const message =
       err instanceof Error ? err.message : ERROR_MESSAGES.UNEXPECTED_ERROR;
     next(new AppError(message, HTTP_STATUS.INTERNAL_SERVER_ERROR));
@@ -1368,4 +1604,136 @@ export async function retrySimulationJob(
       message: "Webhook redelivery scheduled",
     },
   });
+}
+
+export async function contractTtl(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  const paramValidation = validateQuery(
+    ContractTtlParamsSchema,
+    req.params as Record<string, unknown>,
+  );
+  if (!paramValidation.success) {
+    return next(
+      new AppError(
+        paramValidation.error,
+        HTTP_STATUS.BAD_REQUEST,
+        ErrorCode.INVALID_QUERY_PARAMETERS,
+        paramValidation.issues,
+      ),
+    );
+  }
+  const queryValidation = validateQuery(ContractTtlQuerySchema, req.query);
+  if (!queryValidation.success) {
+    return next(
+      new AppError(
+        queryValidation.error,
+        HTTP_STATUS.BAD_REQUEST,
+        ErrorCode.INVALID_QUERY_PARAMETERS,
+        queryValidation.issues,
+      ),
+    );
+  }
+
+  try {
+    const ttl = await fetchContractTtl(
+      queryValidation.data.network as Network,
+      paramValidation.data.contractId,
+    );
+    if (!ttl) {
+      return next(
+        new AppError(
+          "Contract not found",
+          HTTP_STATUS.NOT_FOUND,
+          ErrorCode.JOB_NOT_FOUND,
+        ),
+      );
+    }
+    res.status(HTTP_STATUS.OK).json({
+      success: true,
+      data: {
+        contractId: paramValidation.data.contractId,
+        network: queryValidation.data.network,
+        ...ttl,
+      },
+    });
+  } catch (err: unknown) {
+    if (err instanceof AppError) {
+      next(err);
+      return;
+    }
+    const message =
+      err instanceof Error ? err.message : ERROR_MESSAGES.UNEXPECTED_ERROR;
+    next(new AppError(message, HTTP_STATUS.INTERNAL_SERVER_ERROR));
+  }
+}
+
+export function decodeBatch(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): void {
+  const validation = validateBody(DecodeBatchBodySchema, req.body);
+  if (!validation.success) {
+    return next(
+      new AppError(
+        validation.error,
+        HTTP_STATUS.BAD_REQUEST,
+        ErrorCode.INVALID_QUERY_PARAMETERS,
+        validation.issues,
+      ),
+    );
+  }
+
+  const results = validation.data.items.map((item) => {
+    const decoded = decodeXdr(item.xdr, item.type as XdrType);
+    if (!decoded.success) {
+      return {
+        ...(item.id !== undefined ? { id: item.id } : {}),
+        success: false,
+        error: decoded.error ?? "Failed to decode XDR",
+      };
+    }
+    return {
+      ...(item.id !== undefined ? { id: item.id } : {}),
+      success: true,
+      decoded: decoded.decoded ?? decoded,
+    };
+  });
+
+  res.status(HTTP_STATUS.OK).json({ success: true, results });
+}
+
+export async function simulateDependentBatchController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  const { transactions, network } = (req.body ?? {}) as {
+    transactions?: DependentTx[];
+    network?: Network;
+  };
+  if (!Array.isArray(transactions) || transactions.length === 0) {
+    return next(
+      new AppError(
+        "transactions must be a non-empty array",
+        HTTP_STATUS.BAD_REQUEST,
+      ),
+    );
+  }
+  const net: Network = network ?? (DEFAULT_NETWORK as Network);
+  try {
+    const results = await simulateDependentBatch(transactions, net);
+    res.status(HTTP_STATUS.OK).json({ success: true, data: { results } });
+  } catch (err: unknown) {
+    if (err instanceof AppError) {
+      next(err);
+      return;
+    }
+    const message =
+      err instanceof Error ? err.message : ERROR_MESSAGES.UNEXPECTED_ERROR;
+    next(new AppError(message, HTTP_STATUS.INTERNAL_SERVER_ERROR));
+  }
 }
