@@ -38,6 +38,10 @@ export function getNetworkConfig(network: Network = "testnet"): NetworkConfig {
   return config;
 }
 
+export function getNetworkPassphrase(network: Network = "testnet"): string {
+  return getNetworkConfig(network).networkPassphrase;
+}
+
 interface PoolEntry {
   server: StellarSdk.rpc.Server;
   createdAt: number;

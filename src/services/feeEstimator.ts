@@ -61,7 +61,7 @@ export interface DetailedFeeBreakdown {
  * Fetch the recommended inclusion fee (p50 of recent Soroban transactions)
  * from the RPC getFeeStats endpoint.
  */
-async function fetchRecommendedInclusionFee(network: Network): Promise<bigint> {
+export async function fetchRecommendedInclusionFee(network: Network): Promise<bigint> {
   try {
     const server = getRpcServer(network);
     const stats = await server.getFeeStats();

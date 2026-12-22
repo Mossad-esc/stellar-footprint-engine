@@ -58,7 +58,10 @@ describe("buildRestoreTransaction", () => {
       networkPassphrase: StellarSdk.Networks.TESTNET,
     });
     mockedGetRpcServer.mockReturnValue({
-      _simulateTransaction: mockSimulateTransaction,
+      simulateTransaction: mockSimulateTransaction,
+      getFeeStats: jest.fn().mockResolvedValue({
+        sorobanInclusionFee: { p50: "100" },
+      }),
       getAccount: mockGetAccount,
     } as unknown as StellarSdk.rpc.Server);
   });
@@ -176,13 +179,16 @@ describe("archived contract code restoration", () => {
         .setResources(0, bytes, bytes)
         .setResourceFee(0);
       const server = {
-        _simulateTransaction: jest.fn().mockResolvedValue({
+        simulateTransaction: jest.fn().mockResolvedValue({
           error: "LEDGER_ENTRY_RESTORATION_REQUIRED",
           latestLedger: 123456,
           restorePreamble: {
             minResourceFee: resourceFee.toString(),
             transactionData: data.build().toXDR("base64"),
           },
+        }),
+        getFeeStats: jest.fn().mockResolvedValue({
+          sorobanInclusionFee: { p50: "100" },
         }),
         getAccount: jest
           .fn()
@@ -220,9 +226,12 @@ describe("archived contract code restoration", () => {
 
   it("propagates simulation failures without a restoration preamble", async () => {
     mockedGetRpcServer.mockReturnValue({
-      _simulateTransaction: jest
+      simulateTransaction: jest
         .fn()
         .mockResolvedValue({ error: "contract failed" }),
+      getFeeStats: jest.fn().mockResolvedValue({
+        sorobanInclusionFee: { p50: "100" },
+      }),
     } as unknown as StellarSdk.rpc.Server);
     await expect(
       buildRestoreTransaction(buildSampleTransactions().txXdr),

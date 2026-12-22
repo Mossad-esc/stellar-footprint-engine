@@ -59,6 +59,11 @@ export const BATCH_MAX_SIZE =
     ? _batchMaxSizeEnv
     : 10;
 
+export const MAX_XDR_DEPTH = 32;
+
+/** Maximum allowed total node count when decoding recursive XDR structures. */
+export const MAX_XDR_NODES = 5000;
+
 export enum ErrorCode {
   MISSING_XDR = "MISSING_XDR",
   INVALID_NETWORK = "INVALID_NETWORK",
@@ -85,6 +90,7 @@ export enum ErrorCode {
   SIMULATION_RESTORE_REQUIRED = "SIMULATION_RESTORE_REQUIRED",
   SIMULATION_DATA_MISSING = "SIMULATION_DATA_MISSING",
   CIRCUIT_OPEN = "CIRCUIT_OPEN",
+  XDR_DEPTH_EXCEEDED = "XDR_DEPTH_EXCEEDED",
   JOB_NOT_FOUND = "JOB_NOT_FOUND",
   UNAUTHORIZED = "UNAUTHORIZED",
 }
