@@ -2,19 +2,31 @@ import { z } from "zod";
 
 import { logger } from "../utils/logger";
 
+// Helper: validate a comma-separated list of URLs
+function rpcUrlSchema() {
+  return z
+    .string()
+    .refine(
+      (val) => {
+        const parts = val.split(/[,;\s]+/).map((s) => s.trim()).filter(Boolean);
+        if (parts.length === 0) return false;
+        return parts.every((part) => {
+          try {
+            const u = new URL(part);
+            return u.protocol === "http:" || u.protocol === "https:";
+          } catch {
+            return false;
+          }
+        });
+      },
+      { message: "Must be a valid URL or comma-separated list of valid URLs" },
+    );
+}
+
 export const EnvSchema = z.object({
-  MAINNET_RPC_URL: z
-    .string()
-    .url()
-    .default("https://mainnet.stellar.validationcloud.io/v1/placeholder"),
-  TESTNET_RPC_URL: z
-    .string()
-    .url()
-    .default("https://soroban-testnet.stellar.org"),
-  FUTURENET_RPC_URL: z
-    .string()
-    .url()
-    .default("https://rpc-futurenet.stellar.org:443"),
+  MAINNET_RPC_URL: rpcUrlSchema().optional(),
+  TESTNET_RPC_URL: rpcUrlSchema().default("https://soroban-testnet.stellar.org"),
+  FUTURENET_RPC_URL: rpcUrlSchema().default("https://rpc-futurenet.stellar.org:443"),
   MAINNET_SECRET_KEY: z.string().default(""),
   TESTNET_SECRET_KEY: z.string().default(""),
   FUTURENET_SECRET_KEY: z.string().default(""),
@@ -54,7 +66,7 @@ export const EnvSchema = z.object({
     .enum(["true", "false"])
     .optional()
     .transform((value) => (value === undefined ? undefined : value === "true")),
-  CACHE_SCHEMA_VERSION: z.string().default("1"),
+  CACHE_SCHEMA_VERSION: z.string().default("v2"),
   RATE_LIMIT_MAX: z.coerce.number().int().positive().default(60),
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60000),
   DECODE_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(120),
@@ -73,6 +85,25 @@ export const EnvSchema = z.object({
     .enum(["true", "false"])
     .default("false")
     .transform((value) => value === "true"),
+  // Service env vars (issue #274)
+  REDIS_URL: z.string().optional(),
+  REDIS_SENTINEL_HOSTS: z.string().optional(),
+  REDIS_CLUSTER_NODES: z.string().optional(),
+  STELLAR_RPC_URL: z.string().optional(),
+  STELLAR_RPC_HEADERS: z.string().optional(),
+  ALLOW_HTTP: z
+    .enum(["true", "false"])
+    .optional()
+    .transform((value) => value === undefined ? undefined : value === "true"),
+  WEBHOOK_SECRET: z.string().optional(),
+  HEDGE_DELAY_MS: z.coerce.number().int().positive().optional(),
+  CACHE_SWR_MS: z.coerce.number().int().nonnegative().optional(),
+  CACHE_TTL_MS: z.coerce.number().int().positive().optional(),
+  MAX_LEDGER_DRIFT: z.coerce.number().int().nonnegative().optional(),
+  NETWORK_STATUS_TTL_MS: z.coerce.number().int().positive().optional(),
+  RPC_MAX_PAYLOAD_BYTES: z.coerce.number().int().positive().optional(),
+  TTL_WARNING_THRESHOLD_LEDGERS: z.coerce.number().int().positive().optional(),
+  CB_FAILURE_THRESHOLD: z.coerce.number().int().positive().optional(),
   CORS_ALLOW_AUTHORIZATION_HEADER: z
     .enum(["true", "false"])
     .default("false")
@@ -107,8 +138,12 @@ function escapeRegExp(value: string): string {
  * wildcard. The wildcard never matches empty labels, dots, slashes or ports.
  */
 export function compileOriginPattern(pattern: string): RegExp {
+  // Require at least a base domain for wildcards (prevent bare https://*)
+  if (!pattern.includes(".") || pattern === "https://*" || pattern === "http://*") {
+    throw new Error("Wildcard pattern must include a base domain");
+  }
   const wildcardToken = "\u0000WILDCARD\u0000";
-  const withToken = pattern.replace("*", wildcardToken);
+  const withToken = pattern.replaceAll("*", wildcardToken);
   const escaped = escapeRegExp(withToken).replace(
     escapeRegExp(wildcardToken),
     "[a-z0-9](?:[a-z0-9-]*[a-z0-9])?",

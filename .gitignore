@@ -22,12 +22,28 @@ Thumbs.db
 *.wasm
 !apps/contracts/factory/wasm/crowdfund.wasm
 
+# Kiro / Cursor (local settings only, specs are tracked)
+.kiro/settings/
+.kiro/hooks/
 # Kiro (local settings, specs are tracked)
 .kiro/
 .claude/
 .cursor/
 .code/
 
+# Test snapshots (never commit these)
+test_snapshots/
+**/test_snapshots/
+test-snapshots/
+**/test-snapshots/
+snapshots/
+**/snapshots/
+**/__snapshots__/
+**/*.snap
+*.snap
+*.snap.new
+proptest-regressions/
+.vitest-cache/
 # Test snapshots / artifacts
 apps/contracts/*/test_snapshots/
 proptest-regressions/
