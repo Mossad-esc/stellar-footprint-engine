@@ -615,7 +615,7 @@ export async function simulateTransaction(
       // ignore — cache without ledger tag
     }
   }
-  const cacheTtlMs = parseInt(process.env.CACHE_TTL_MS || "60000", 10);
+  const cacheTtlMs = SIMULATION_CACHE_TTL_MS;
   await withSpan(
     "cache.set",
     () => cache.set(cacheKey, result, cacheTtlMs),

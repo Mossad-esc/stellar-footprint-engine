@@ -101,20 +101,13 @@ export function getRpcUrls(network: Network): string[] {
     futurenet: process.env.FUTURENET_RPC_URL,
   };
 
-  const candidates = [
-    ...parseRpcUrls(perNetworkEnv[network]),
-    ...parseRpcUrls(process.env.STELLAR_RPC_URL),
-  ];
-
-  const seen = new Set<string>();
-  const result: string[] = [];
-  for (const url of candidates) {
-    if (!seen.has(url)) {
-      seen.add(url);
-      result.push(url);
-    }
+  const perNetwork = parseRpcUrls(perNetworkEnv[network]);
+  if (perNetwork.length > 0) {
+    // STELLAR_RPC_URL is strictly a fallback — never appended to another
+    // network's explicit pool (issue #275).
+    return perNetwork;
   }
-  return result;
+  return parseRpcUrls(process.env.STELLAR_RPC_URL);
 }
 
 function getOrCreateEndpoint(network: string, url: string): EndpointState {
