@@ -3,6 +3,8 @@ import * as StellarSdk from "@stellar/stellar-sdk";
 import { calculateFootprintStats } from "./footprintExtractor";
 import { getRestorePreamble } from "./restorer";
 import { getRpcServer, Network, getNetworkConfig } from "../config/stellar";
+import { CircuitBreaker } from "../utils/circuitBreaker";
+import { withRetry } from "../utils/retry";
 import { sanitizeRpcError } from "../utils/rpcErrorSanitizer";
 
 // Stellar fee constants (CAP-0046)
@@ -19,6 +21,43 @@ const DEFAULT_METADATA_FEE_RATE = 100n; // stroops per byte of metadata
 
 // Typical overhead bytes for a Soroban transaction (approximate)
 const TYPICAL_TX_OVERHEAD_BYTES = 300n;
+
+// ---------------------------------------------------------------------------
+// #261 — ConfigSetting cache: immutable per-epoch, 10-minute TTL per network
+// ---------------------------------------------------------------------------
+
+const CONFIG_CACHE_TTL_MS = 10 * 60 * 1_000; // 10 minutes
+
+interface ConfigCacheEntry {
+  settings: Map<
+    StellarSdk.xdr.ConfigSettingEntry["type"],
+    Record<string, unknown>
+  >;
+  fetchedAt: number;
+}
+
+const configSettingCache = new Map<Network, ConfigCacheEntry>();
+
+// ---------------------------------------------------------------------------
+// #261 — Per-network circuit breakers for maintenance fee RPC calls
+// ---------------------------------------------------------------------------
+
+const maintenanceCircuitBreakers = new Map<Network, CircuitBreaker>();
+
+function getMaintenanceCircuitBreaker(network: Network): CircuitBreaker {
+  let cb = maintenanceCircuitBreakers.get(network);
+  if (!cb) {
+    cb = new CircuitBreaker();
+    maintenanceCircuitBreakers.set(network, cb);
+  }
+  return cb;
+}
+
+/** Exported for tests only — clears both the config cache and circuit breakers. */
+export function _clearFeeEstimatorState(): void {
+  configSettingCache.clear();
+  maintenanceCircuitBreakers.clear();
+}
 
 export type FeeOperationType = "invoke" | "restore" | "extend";
 
@@ -267,6 +306,70 @@ function maintenanceTransactionSize(
   return size + 500n > (size * 11n) / 10n ? size + 500n : (size * 11n) / 10n;
 }
 
+/**
+ * Fetch and cache ConfigSetting entries per network with a 10-minute TTL.
+ * Two consecutive calls within the TTL window issue only one getLedgerEntries.
+ */
+async function fetchConfigSettings(
+  network: Network,
+  server: StellarSdk.rpc.Server,
+): Promise<
+  Map<StellarSdk.xdr.ConfigSettingEntry["type"], Record<string, unknown>>
+> {
+  const cached = configSettingCache.get(network);
+  if (cached && Date.now() - cached.fetchedAt < CONFIG_CACHE_TTL_MS) {
+    return cached.settings;
+  }
+
+  const settingIds = [
+    StellarSdk.xdr.ConfigSettingId.configSettingContractComputeV0,
+    StellarSdk.xdr.ConfigSettingId.configSettingContractLedgerCostV0,
+    StellarSdk.xdr.ConfigSettingId.configSettingContractLedgerCostExtV0,
+    StellarSdk.xdr.ConfigSettingId.configSettingContractHistoricalDataV0,
+    StellarSdk.xdr.ConfigSettingId.configSettingContractBandwidthV0,
+  ];
+
+  const cb = getMaintenanceCircuitBreaker(network);
+  const configuration = await cb.call(() =>
+    withRetry(
+      () =>
+        server.getLedgerEntries(
+          ...settingIds.map((configSettingId) =>
+            StellarSdk.xdr.LedgerKey.configSetting(
+              new StellarSdk.xdr.LedgerKeyConfigSetting({ configSettingId }),
+            ),
+          ),
+        ),
+      `getLedgerEntries:config:${network}`,
+    ),
+  );
+
+  const settings = new Map<
+    StellarSdk.xdr.ConfigSettingEntry["type"],
+    Record<string, unknown>
+  >();
+  for (const entry of configuration.entries) {
+    const valObj = entry.val as unknown as Record<string, unknown>;
+    const setting =
+      typeof valObj.configSetting === "function"
+        ? (valObj.configSetting as () => Record<string, unknown>)()
+        : entry.val.type === "configSetting"
+          ? (entry.val.configSetting as unknown as Record<string, unknown>)
+          : undefined;
+    if (setting) {
+      const typeName =
+        typeof setting.switch === "function"
+          ? ((setting.switch as () => { name: string })()
+              .name as StellarSdk.xdr.ConfigSettingEntry["type"])
+          : (setting.type as StellarSdk.xdr.ConfigSettingEntry["type"]);
+      settings.set(typeName, setting);
+    }
+  }
+
+  configSettingCache.set(network, { settings, fetchedAt: Date.now() });
+  return settings;
+}
+
 /** RPC prices rent using archived entry sizes and the current ledger/network config. */
 async function estimateMaintenanceFee(
   network: Network,
@@ -275,6 +378,25 @@ async function estimateMaintenanceFee(
   const server = getRpcServer(network);
   const { networkPassphrase } = getNetworkConfig(network);
   const operationType = options.operationType;
+
+  // ── #261: validate inputs before any RPC call ──────────────────────────────
+  if (operationType === "extend") {
+    if (options.extendTo === undefined)
+      throw new Error("Extension estimates require extendTo");
+    if (options.extendTo <= 0)
+      throw new Error("extendTo must be a positive integer");
+  }
+  if (operationType === "restore" && options.footprint) {
+    if (options.footprint.readOnly.length > 0)
+      throw new Error(
+        "Restore operations require all keys in readWrite; readOnly must be empty",
+      );
+    if (options.footprint.readWrite.length === 0)
+      throw new Error(
+        "Restore operations require at least one key in readWrite",
+      );
+  }
+
   let tx: StellarSdk.Transaction;
   if (options.xdr) {
     const parsed = StellarSdk.TransactionBuilder.fromXDR(
@@ -298,8 +420,6 @@ async function estimateMaintenanceFee(
         StellarSdk.xdr.LedgerKey.fromXDR(k, "base64"),
       ),
     );
-    if (operationType === "extend" && options.extendTo === undefined)
-      throw new Error("Extension estimates require extendTo");
     tx = new StellarSdk.TransactionBuilder(
       new StellarSdk.Account(
         StellarSdk.StrKey.encodeEd25519PublicKey(Buffer.alloc(32)),
@@ -321,57 +441,37 @@ async function estimateMaintenanceFee(
       .setTimeout(30)
       .build();
   }
+
   const expectedType =
     operationType === "restore" ? "restoreFootprint" : "extendFootprintTtl";
   if (tx.operations.length !== 1 || tx.operations[0].type !== expectedType) {
     throw new Error(`Expected exactly one ${expectedType} operation`);
   }
-  const response = await server.simulateTransaction(tx);
+
+  // ── #261: wrap simulateTransaction with retry + circuit breaker ───────────
+  const cb = getMaintenanceCircuitBreaker(network);
+  const response = await cb.call(() =>
+    withRetry(
+      () => server.simulateTransaction(tx),
+      `simulateTransaction:${network}`,
+    ),
+  );
+
   if (StellarSdk.rpc.Api.isSimulationError(response))
     throw new Error(sanitizeRpcError(response.error).message);
   if (getRestorePreamble(response))
     throw new Error(
       "Transaction requires restoration before estimating this operation",
     );
+
   const data = response.transactionData.build();
   const totalResourceFee = BigInt(response.minResourceFee);
   const resources = data.resources;
   const footprint = resources.footprint;
-  const settingIds = [
-    StellarSdk.xdr.ConfigSettingId.configSettingContractComputeV0,
-    StellarSdk.xdr.ConfigSettingId.configSettingContractLedgerCostV0,
-    StellarSdk.xdr.ConfigSettingId.configSettingContractLedgerCostExtV0,
-    StellarSdk.xdr.ConfigSettingId.configSettingContractHistoricalDataV0,
-    StellarSdk.xdr.ConfigSettingId.configSettingContractBandwidthV0,
-  ];
-  const configuration = await server.getLedgerEntries(
-    ...settingIds.map((configSettingId) =>
-      StellarSdk.xdr.LedgerKey.configSetting(
-        new StellarSdk.xdr.LedgerKeyConfigSetting({ configSettingId }),
-      ),
-    ),
-  );
-  const settings = new Map<
-    StellarSdk.xdr.ConfigSettingEntry["type"],
-    Record<string, unknown>
-  >();
-  for (const entry of configuration.entries) {
-    const valObj = entry.val as unknown as Record<string, unknown>;
-    const setting =
-      typeof valObj.configSetting === "function"
-        ? (valObj.configSetting as () => Record<string, unknown>)()
-        : entry.val.type === "configSetting"
-          ? (entry.val.configSetting as unknown as Record<string, unknown>)
-          : undefined;
-    if (setting) {
-      const typeName =
-        typeof setting.switch === "function"
-          ? ((setting.switch as () => { name: string })()
-              .name as StellarSdk.xdr.ConfigSettingEntry["type"])
-          : (setting.type as StellarSdk.xdr.ConfigSettingEntry["type"]);
-      settings.set(typeName, setting);
-    }
-  }
+
+  // ── #261: use cached ConfigSetting fetch ──────────────────────────────────
+  const settings = await fetchConfigSettings(network, server);
+
   const readField = <R = unknown>(obj: unknown, key: string): R => {
     const rec = obj as Record<string, unknown>;
     const v = rec[key];
@@ -384,6 +484,7 @@ async function estimateMaintenanceFee(
     if (!setting) throw new Error(`Network fee setting unavailable: ${name}`);
     return setting;
   };
+
   const ledger = readField<Record<string, unknown>>(
     required("configSettingContractLedgerCostV0"),
     "contractLedgerCost",
@@ -435,6 +536,8 @@ async function estimateMaintenanceFee(
       "RPC fee is inconsistent with current network fee settings",
     );
   const refundableFee = totalResourceFee - nonRefundableFee;
+
+  // ── #261: wrap getFeeStats with retry + circuit breaker ───────────────────
   const recommended = await fetchRecommendedInclusionFee(network);
   const baseFee = recommended < 100n ? 100n : recommended;
   const total = baseFee + totalResourceFee;

@@ -35,6 +35,8 @@ export interface FootprintEntry {
   xdr: string;
   type: LedgerKeyType;
   contractId?: string;
+  /** #263: WASM hash for contractCode entries — distinct from contractId. */
+  wasmHash?: string;
   accountId?: string;
   storageType?: StorageCategory;
   isSAC?: boolean;
@@ -127,6 +129,7 @@ export function parseFootprintEntries(
     const key = parseLedgerKey(raw, keyCache);
     if (!key) return { xdr: raw, type: LedgerKeyType.UNKNOWN };
     let contractId: string | undefined;
+    let wasmHash: string | undefined;
     let accountId: string | undefined;
     let storageType: StorageCategory | undefined;
     let assetInfo: AssetInfo | undefined;
@@ -147,7 +150,9 @@ export function parseFootprintEntries(
         storageType = "temporaryData";
       }
     } else if (key.type === "contractCode") {
-      contractId = Buffer.from(toBytes(key.contractCode.hash)).toString("hex");
+      // #263: contractCode is keyed by WASM hash, not a contract address.
+      // Store it in wasmHash so extractContracts() never returns WASM hashes.
+      wasmHash = Buffer.from(toBytes(key.contractCode.hash)).toString("hex");
       storageType = "contractCode";
     } else if (key.type === "account") {
       accountId = StellarSdk.StrKey.encodeEd25519PublicKey(
@@ -163,6 +168,7 @@ export function parseFootprintEntries(
       xdr: raw,
       type: classifyEntryType(key),
       ...(contractId ? { contractId } : {}),
+      ...(wasmHash ? { wasmHash } : {}),
       ...(accountId ? { accountId } : {}),
       ...(storageType ? { storageType } : {}),
       ...(assetInfo ? { assetInfo } : {}),
@@ -236,6 +242,36 @@ function parseAssetInfoFromScVal(
   return undefined;
 }
 
+// ---------------------------------------------------------------------------
+// #264 — Bounded LRU cache for SAC detection results
+// ---------------------------------------------------------------------------
+
+const SAC_CACHE_MAX = 1_000;
+
+interface SacCacheEntry {
+  result: SacContract | null;
+}
+
+/** Keyed by `${networkPassphrase}:${contractId}` */
+const sacCache = new Map<string, SacCacheEntry>();
+
+function sacCacheKey(networkPassphrase: string, contractId: string): string {
+  return `${networkPassphrase}:${contractId}`;
+}
+
+function sacCacheSet(key: string, entry: SacCacheEntry): void {
+  if (sacCache.size >= SAC_CACHE_MAX) {
+    // Evict oldest (insertion-order) entry
+    sacCache.delete(sacCache.keys().next().value!);
+  }
+  sacCache.set(key, entry);
+}
+
+/** Exported for tests only. */
+export function _clearSacCache(): void {
+  sacCache.clear();
+}
+
 export async function detectSacContracts(
   entries: FootprintEntry[],
   server: StellarSdk.rpc.Server,
@@ -250,32 +286,74 @@ export async function detectSacContracts(
   );
   if (instanceEntries.length === 0) return [];
 
-  const sacs: SacContract[] = [];
+  // #264: separate cached from uncached, then batch uncached into one RPC call
+  const cached: SacContract[] = [];
+  const uncached: FootprintEntry[] = [];
+
   for (const entry of instanceEntries) {
-    try {
-      const ledgerKey =
-        keyCache?.get(entry.xdr) ??
-        StellarSdk.xdr.LedgerKey.fromXDR(entry.xdr, "base64");
-      const resp = await server.getLedgerEntries(ledgerKey);
-      const val = resp.entries?.[0]?.val;
-      if (!val || val.type !== "contractData") continue;
-      const assetInfo = parseAssetInfoFromScVal(val.contractData.val);
-      if (
-        assetInfo &&
-        entry.contractId &&
-        isSacContract(entry.contractId, assetInfo, networkPassphrase)
-      ) {
-        sacs.push({
-          contractId: entry.contractId,
-          isSAC: true,
-          assetInfo,
-        });
-      }
-    } catch {
-      // Keep footprints usable when SAC metadata lookup fails
+    const cacheKey = sacCacheKey(networkPassphrase, entry.contractId!);
+    const hit = sacCache.get(cacheKey);
+    if (hit !== undefined) {
+      if (hit.result) cached.push(hit.result);
+    } else {
+      uncached.push(entry);
     }
   }
-  return sacs;
+
+  if (uncached.length === 0) return cached;
+
+  // Chunk at 200 keys per getLedgerEntries call (Soroban RPC limit)
+  const CHUNK_SIZE = 200;
+  const fetchedVals = new Map<string, StellarSdk.xdr.LedgerEntryData>();
+
+  for (let i = 0; i < uncached.length; i += CHUNK_SIZE) {
+    const chunk = uncached.slice(i, i + CHUNK_SIZE);
+    const ledgerKeys = chunk.map(
+      (entry) =>
+        keyCache?.get(entry.xdr) ??
+        StellarSdk.xdr.LedgerKey.fromXDR(entry.xdr, "base64"),
+    );
+    try {
+      const resp = await server.getLedgerEntries(...ledgerKeys);
+      for (const ledgerEntry of resp.entries ?? []) {
+        // Match returned entries back to their request key by XDR
+        const keyXdr = ledgerEntry.key.toXDR("base64");
+        fetchedVals.set(keyXdr, ledgerEntry.val);
+      }
+    } catch {
+      // Keep footprints usable when SAC metadata lookup fails; cache nothing
+      continue;
+    }
+  }
+
+  const fromFetch: SacContract[] = [];
+  for (const entry of uncached) {
+    const cacheKey = sacCacheKey(networkPassphrase, entry.contractId!);
+    const keyXdr = entry.xdr;
+    const val = fetchedVals.get(keyXdr);
+    if (!val || val.type !== "contractData") {
+      sacCacheSet(cacheKey, { result: null });
+      continue;
+    }
+    const assetInfo = parseAssetInfoFromScVal(val.contractData.val);
+    if (
+      assetInfo &&
+      entry.contractId &&
+      isSacContract(entry.contractId, assetInfo, networkPassphrase)
+    ) {
+      const sac: SacContract = {
+        contractId: entry.contractId,
+        isSAC: true,
+        assetInfo,
+      };
+      sacCacheSet(cacheKey, { result: sac });
+      fromFetch.push(sac);
+    } else {
+      sacCacheSet(cacheKey, { result: null });
+    }
+  }
+
+  return [...cached, ...fromFetch];
 }
 
 export function mergeFootprints(
@@ -298,7 +376,9 @@ export function mergeFootprints(
 }
 
 /**
- * Extract all unique contract IDs from footprint entries
+ * Extract all unique contract IDs from footprint entries.
+ * Only returns IDs from ContractData entries — contractCode entries carry a
+ * WASM hash (not a contract address) and are excluded. (#263)
  * @param footprintEntries - Array of base64 XDR strings
  * @returns Array of unique contract IDs
  */
@@ -307,12 +387,29 @@ export function extractContracts(footprintEntries: string[]): string[] {
   const contractIds = new Set<string>();
 
   for (const entry of parsed) {
-    if (entry.contractId) {
+    // Only ContractData entries carry a real contract address in contractId.
+    if (entry.type === LedgerKeyType.CONTRACT_DATA && entry.contractId) {
       contractIds.add(entry.contractId);
     }
   }
 
   return Array.from(contractIds);
+}
+
+/**
+ * Extract all unique WASM hashes from footprint entries.
+ * @param footprintEntries - Array of base64 XDR strings
+ * @returns Array of unique WASM hashes (hex)
+ */
+export function extractWasmHashes(footprintEntries: string[]): string[] {
+  const parsed = parseFootprintEntries(footprintEntries);
+  const hashes = new Set<string>();
+  for (const entry of parsed) {
+    if (entry.type === LedgerKeyType.CONTRACT_CODE && entry.wasmHash) {
+      hashes.add(entry.wasmHash);
+    }
+  }
+  return Array.from(hashes);
 }
 
 /**
@@ -342,7 +439,12 @@ export function parseFootprint(
   const entries = [...readOnly, ...readWrite];
   const contracts = [
     ...new Set(
-      entries.flatMap((entry) => (entry.contractId ? [entry.contractId] : [])),
+      entries
+        .filter(
+          (entry) =>
+            entry.type === LedgerKeyType.CONTRACT_DATA && entry.contractId,
+        )
+        .flatMap((entry) => [entry.contractId!]),
     ),
   ];
   const assets: AssetInfo[] = [{ code: "XLM" }];
@@ -488,16 +590,45 @@ const SEP41_FUNCTIONS = [
   "mint",
 ];
 
-/** Cache of contractId → detected ContractType */
+// ---------------------------------------------------------------------------
+// #262 — Bounded LRU cache for detectTokenContract
+// ---------------------------------------------------------------------------
+
+const TOKEN_CACHE_MAX = 500;
+
+/** Keyed by `${networkPassphrase}:${contractId}` */
 const contractTypeCache = new Map<string, ContractType>();
+
+function tokenCacheKey(networkPassphrase: string, contractId: string): string {
+  return `${networkPassphrase}:${contractId}`;
+}
+
+function tokenCacheSet(key: string, value: ContractType): void {
+  if (contractTypeCache.size >= TOKEN_CACHE_MAX) {
+    contractTypeCache.delete(contractTypeCache.keys().next().value!);
+  }
+  contractTypeCache.set(key, value);
+}
+
+/** Exported for tests only. */
+export function _clearTokenCache(): void {
+  contractTypeCache.clear();
+}
 
 /**
  * Detect whether a contract implements the SEP-41 token interface.
- * Result is cached per contract ID.
+ * Result is cached per (networkPassphrase, contractId) in a bounded LRU.
  *
- * @param contractId - Hex contract ID
- * @param server - SorobanRpc server to fetch contract code
- * @returns "token" if SEP-41 signatures detected, otherwise "unknown"
+ * Protocol (Soroban):
+ *   1. Fetch the ContractData instance entry to extract the wasmHash.
+ *   2. Fetch ContractCode keyed by that wasmHash.
+ *   3. Scan WASM bytes for SEP-41 function names.
+ *
+ * Transient RPC errors are never cached. (#262)
+ *
+ * @param contractId - Hex or C... StrKey contract ID
+ * @param server - Soroban RPC server
+ * @param networkPassphrase - Network passphrase (default testnet)
  */
 export async function detectTokenContract(
   contractId: string,
@@ -506,42 +637,91 @@ export async function detectTokenContract(
 ): Promise<ContractType> {
   if (isSacContract(contractId, { code: "XLM" }, networkPassphrase))
     return "sac";
-  if (contractTypeCache.has(contractId)) {
-    return contractTypeCache.get(contractId)!;
+
+  const cacheKey = tokenCacheKey(networkPassphrase, contractId);
+  if (contractTypeCache.has(cacheKey)) {
+    return contractTypeCache.get(cacheKey)!;
+  }
+
+  // #262: decode contractId — accept both hex and C... StrKey
+  let contractIdBytes: Uint8Array;
+  try {
+    if (contractId.startsWith("C") && contractId.length === 56) {
+      contractIdBytes = StellarSdk.StrKey.decodeContract(contractId);
+    } else if (/^[0-9a-fA-F]{64}$/.test(contractId)) {
+      contractIdBytes = Uint8Array.from(
+        contractId.match(/.{2}/g)!.map((b) => parseInt(b, 16)),
+      );
+    } else {
+      // Unrecognised format — cache and return without RPC call
+      tokenCacheSet(cacheKey, "unknown");
+      return "unknown";
+    }
+  } catch {
+    tokenCacheSet(cacheKey, "unknown");
+    return "unknown";
   }
 
   try {
-    const contractIdBytes = Uint8Array.from(
-      contractId.match(/.{2}/g)!.map((b) => parseInt(b, 16)),
-    );
-    const ledgerKey = StellarSdk.xdr.LedgerKey.contractCode(
-      new StellarSdk.xdr.LedgerKeyContractCode({
-        hash: contractIdBytes,
-      }),
-    );
+    // Step 1: fetch ContractData instance entry to find the wasmHash.
+    // Use the SDK's Contract helper to build the instance key — avoids
+    // manually constructing a ContractId XDR object from raw bytes.
+    const strKey =
+      contractId.startsWith("C") && contractId.length === 56
+        ? contractId
+        : StellarSdk.StrKey.encodeContract(contractIdBytes);
+    const instanceKey = new StellarSdk.Contract(strKey).getFootprint();
 
-    const response = await server.getLedgerEntries(ledgerKey);
-    const entry = response.entries?.[0];
-
-    if (!entry) {
-      contractTypeCache.set(contractId, "unknown");
+    const instanceResp = await server.getLedgerEntries(instanceKey);
+    const instanceEntry = instanceResp.entries?.[0];
+    if (!instanceEntry || instanceEntry.val.type !== "contractData") {
+      // No entry — do not cache (contract may not be deployed yet)
       return "unknown";
     }
 
-    if (entry.val.type !== "contractCode") return "unknown";
-    const wasmBytes = entry.val.contractCode.code;
-    const wasmText = new TextDecoder().decode(wasmBytes);
+    const instanceVal = instanceEntry.val.contractData.val;
+    if (instanceVal.type !== "scvContractInstance") {
+      tokenCacheSet(cacheKey, "unknown");
+      return "unknown";
+    }
 
+    const executable = instanceVal.instance.executable;
+    if (executable.type !== "contractExecutableWasm") {
+      // Stellar asset contract or other non-WASM
+      const result: ContractType =
+        executable.type === "contractExecutableStellarAsset"
+          ? "sac"
+          : "unknown";
+      tokenCacheSet(cacheKey, result);
+      return result;
+    }
+
+    const wasmHash = toBytes(executable.wasmHash);
+
+    // Step 2: fetch ContractCode keyed by the WASM hash
+    const codeKey = StellarSdk.xdr.LedgerKey.contractCode(
+      new StellarSdk.xdr.LedgerKeyContractCode({ hash: wasmHash }),
+    );
+
+    const codeResp = await server.getLedgerEntries(codeKey);
+    const codeEntry = codeResp.entries?.[0];
+    if (!codeEntry || codeEntry.val.type !== "contractCode") {
+      // Code not on-ledger — do not cache (archival or timing issue)
+      return "unknown";
+    }
+
+    // Step 3: scan WASM bytes for SEP-41 function names
+    const wasmBytes = codeEntry.val.contractCode.code;
+    const wasmText = new TextDecoder().decode(wasmBytes);
     const matchCount = SEP41_FUNCTIONS.filter((fn) =>
       wasmText.includes(fn),
     ).length;
 
-    // Require at least 6 of the SEP-41 function names to be present
     const result: ContractType = matchCount >= 6 ? "token" : "unknown";
-    contractTypeCache.set(contractId, result);
+    tokenCacheSet(cacheKey, result);
     return result;
   } catch {
-    contractTypeCache.set(contractId, "unknown");
+    // Transient RPC error — do NOT cache so the next call retries. (#262)
     return "unknown";
   }
 }

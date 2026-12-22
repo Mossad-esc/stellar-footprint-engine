@@ -16,10 +16,13 @@ import {
   parseContractInvocation,
   hasContractCreationInstance,
   extractContracts,
+  extractWasmHashes,
   detectTokenContract,
   isSacContract,
   detectSacContracts,
   calculateFootprintStats,
+  _clearTokenCache,
+  _clearSacCache,
 } from "../footprintParser";
 
 // ── XDR Fixtures ─────────────────────────────────────────────────────────────
@@ -294,6 +297,69 @@ describe("Stellar Asset Contract metadata", () => {
   });
 });
 
+// ── detectSacContracts batching (#264) ────────────────────────────────────────
+
+describe("detectSacContracts batching (#264)", () => {
+  beforeEach(() => _clearSacCache());
+
+  function makeInstanceEntry(asset: StellarSdk.Asset): string {
+    const data = new StellarSdk.SorobanDataBuilder()
+      .setFootprint(
+        [
+          new StellarSdk.Contract(
+            asset.contractId(StellarSdk.Networks.TESTNET),
+          ).getFootprint(),
+        ],
+        [],
+      )
+      .build();
+    return data.resources.footprint.readOnly[0].toXDR("base64");
+  }
+
+  it("batches 5 instance keys into a single getLedgerEntries call (#264)", async () => {
+    const assets = [
+      StellarSdk.Asset.native(),
+      new StellarSdk.Asset("USDC", TEST_ACCOUNT),
+      new StellarSdk.Asset("ETH", TEST_ACCOUNT),
+      new StellarSdk.Asset("BTC", TEST_ACCOUNT),
+      new StellarSdk.Asset("EUR", TEST_ACCOUNT),
+    ];
+
+    const instanceXdrs = assets.map(makeInstanceEntry);
+    const { parseFootprintEntries } = await import("../footprintParser");
+    const entries = parseFootprintEntries(instanceXdrs);
+
+    const mockGetLedgerEntries = jest.fn().mockResolvedValue({ entries: [] });
+    const server = {
+      getLedgerEntries: mockGetLedgerEntries,
+    } as unknown as StellarSdk.rpc.Server;
+
+    await detectSacContracts(entries, server, StellarSdk.Networks.TESTNET);
+
+    // All 5 keys batched into exactly 1 RPC call
+    expect(mockGetLedgerEntries).toHaveBeenCalledTimes(1);
+  });
+
+  it("serves repeated calls for the same contract from cache with 0 RPC calls (#264)", async () => {
+    const asset = StellarSdk.Asset.native();
+    const instanceXdr = makeInstanceEntry(asset);
+    const { parseFootprintEntries } = await import("../footprintParser");
+    const entries = parseFootprintEntries([instanceXdr]);
+
+    const mockGetLedgerEntries = jest.fn().mockResolvedValue({ entries: [] });
+    const server = {
+      getLedgerEntries: mockGetLedgerEntries,
+    } as unknown as StellarSdk.rpc.Server;
+
+    await detectSacContracts(entries, server, StellarSdk.Networks.TESTNET);
+    // Clear call count — second call must not reach the server
+    mockGetLedgerEntries.mockClear();
+    await detectSacContracts(entries, server, StellarSdk.Networks.TESTNET);
+
+    expect(mockGetLedgerEntries).toHaveBeenCalledTimes(0);
+  });
+});
+
 // ── parseFootprint ────────────────────────────────────────────────────────────
 
 describe("parseFootprint", () => {
@@ -350,22 +416,25 @@ describe("parseFootprint", () => {
     expect(result.readOnly[0].contractId).toBe(CONTRACT_DATA_ID);
   });
 
-  it("extracts contractId for ContractCode", () => {
+  it("extracts wasmHash for ContractCode (not contractId)", () => {
     const result = parseFootprint({
       readOnly: [CONTRACT_CODE_XDR],
       readWrite: [],
     });
-    expect(result.readOnly[0].contractId).toBe(CONTRACT_CODE_ID);
+    // #263: contractCode entries carry a wasmHash, never a contractId
+    expect(result.readOnly[0].contractId).toBeUndefined();
+    expect(result.readOnly[0].wasmHash).toBe(CONTRACT_CODE_ID);
   });
 
-  it("collects unique contracts from both readOnly and readWrite", () => {
+  it("collects unique contract IDs from ContractData only (not ContractCode)", () => {
     const result = parseFootprint({
       readOnly: [CONTRACT_DATA_XDR],
       readWrite: [CONTRACT_CODE_XDR],
     });
+    // #263: ContractCode entries must NOT appear in contracts array
     expect(result.contracts).toContain(CONTRACT_DATA_ID);
-    expect(result.contracts).toContain(CONTRACT_CODE_ID);
-    expect(result.contracts).toHaveLength(2);
+    expect(result.contracts).not.toContain(CONTRACT_CODE_ID);
+    expect(result.contracts).toHaveLength(1);
   });
 
   it("deduplicates the same contract appearing in both arrays", () => {
@@ -384,13 +453,15 @@ describe("parseFootprint", () => {
   });
 });
 
-// ── extractContracts ──────────────────────────────────────────────────────────
+// ── extractContracts / extractWasmHashes ─────────────────────────────────────
 
 describe("extractContracts", () => {
-  it("returns contract IDs from ContractData and ContractCode entries", () => {
+  it("returns contract IDs from ContractData entries only (not ContractCode)", () => {
+    // #263: ContractCode has a wasmHash, not a contractId
     const ids = extractContracts([CONTRACT_DATA_XDR, CONTRACT_CODE_XDR]);
     expect(ids).toContain(CONTRACT_DATA_ID);
-    expect(ids).toContain(CONTRACT_CODE_ID);
+    expect(ids).not.toContain(CONTRACT_CODE_ID);
+    expect(ids).toHaveLength(1);
   });
 
   it("ignores Account and TrustLine entries", () => {
@@ -414,61 +485,159 @@ describe("extractContracts", () => {
   });
 });
 
+describe("extractWasmHashes", () => {
+  it("returns WASM hashes from ContractCode entries", () => {
+    const hashes = extractWasmHashes([CONTRACT_DATA_XDR, CONTRACT_CODE_XDR]);
+    expect(hashes).toContain(CONTRACT_CODE_ID);
+    expect(hashes).not.toContain(CONTRACT_DATA_ID);
+    expect(hashes).toHaveLength(1);
+  });
+
+  it("returns empty array for empty input", () => {
+    expect(extractWasmHashes([])).toEqual([]);
+  });
+});
+
 // ── detectTokenContract ───────────────────────────────────────────────────────
 
 describe("detectTokenContract", () => {
-  const makeMockServer = (entries: unknown[]) =>
-    ({
-      getLedgerEntries: jest.fn().mockResolvedValue({ entries }),
-    }) as unknown as StellarSdk.rpc.Server;
+  // Clear the LRU cache before each test so tests are independent
+  beforeEach(() => _clearTokenCache());
 
-  it("returns 'unknown' when no ledger entry is found", async () => {
-    // Use a unique ID to avoid hitting the module-level cache
-    const id = "aa".repeat(32);
-    const server = makeMockServer([]);
-    const result = await detectTokenContract(id, server);
-    expect(result).toBe("unknown");
-  });
+  /**
+   * Build a mock server that simulates the full instance → wasmHash → contractCode
+   * resolution chain required by #262.
+   */
+  function makeSep41Server(
+    contractIdHex: string,
+    wasm: Buffer,
+  ): StellarSdk.rpc.Server {
+    const contractIdBytes = Uint8Array.from(
+      contractIdHex.match(/.{2}/g)!.map((b) => parseInt(b, 16)),
+    );
+    const wasmHashBytes = Uint8Array.from({ length: 32 }, (_, i) => i + 1);
 
-  it("returns 'token' when WASM contains >= 6 SEP-41 function names", async () => {
-    const id = "bb".repeat(32);
+    const instanceEntry = {
+      key: StellarSdk.xdr.LedgerKey.contractData(
+        new StellarSdk.xdr.LedgerKeyContractData({
+          contract:
+            StellarSdk.xdr.ScAddress.scAddressTypeContract(contractIdBytes),
+          key: StellarSdk.xdr.ScVal.scvLedgerKeyContractInstance(),
+          durability: StellarSdk.xdr.ContractDataDurability.persistent,
+        }),
+      ),
+      val: StellarSdk.xdr.LedgerEntryData.contractData(
+        new StellarSdk.xdr.ContractDataEntry({
+          ext: StellarSdk.xdr.ExtensionPoint.v0(),
+          contract:
+            StellarSdk.xdr.ScAddress.scAddressTypeContract(contractIdBytes),
+          key: StellarSdk.xdr.ScVal.scvLedgerKeyContractInstance(),
+          durability: StellarSdk.xdr.ContractDataDurability.persistent,
+          val: StellarSdk.xdr.ScVal.scvContractInstance(
+            new StellarSdk.xdr.ScContractInstance({
+              executable:
+                StellarSdk.xdr.ContractExecutable.contractExecutableWasm(
+                  Buffer.from(wasmHashBytes),
+                ),
+              storage: null,
+            }),
+          ),
+        }),
+      ),
+    };
+
+    const codeEntry = {
+      key: StellarSdk.xdr.LedgerKey.contractCode(
+        new StellarSdk.xdr.LedgerKeyContractCode({
+          hash: Buffer.from(wasmHashBytes),
+        }),
+      ),
+      val: { type: "contractCode" as const, contractCode: { code: wasm } },
+    };
+
+    return {
+      getLedgerEntries: jest
+        .fn()
+        .mockResolvedValueOnce({ entries: [instanceEntry] }) // instance fetch
+        .mockResolvedValueOnce({ entries: [codeEntry] }), // code fetch
+    } as unknown as StellarSdk.rpc.Server;
+  }
+
+  it("resolves instance → wasmHash → contractCode for SEP-41 detection (#262)", async () => {
+    const id = "ab".repeat(32);
     const sep41Wasm = Buffer.from(
       "transfer transfer_from burn burn_from balance allowance approve decimals name symbol",
     );
-    const mockEntry = {
-      val: { type: "contractCode", contractCode: { code: sep41Wasm } },
-    };
-    const server = makeMockServer([mockEntry]);
+    const server = makeSep41Server(id, sep41Wasm);
     const result = await detectTokenContract(id, server);
     expect(result).toBe("token");
+    // Two RPC calls: one for instance, one for contractCode
+    expect((server.getLedgerEntries as jest.Mock).mock.calls).toHaveLength(2);
   });
 
-  it("returns 'unknown' when WASM contains fewer than 6 SEP-41 function names", async () => {
-    const id = "cc".repeat(32);
+  it("returns 'unknown' when WASM has fewer than 6 SEP-41 names", async () => {
+    const id = "bc".repeat(32);
     const sparseWasm = Buffer.from("transfer balance");
-    const mockEntry = {
-      val: { type: "contractCode", contractCode: { code: sparseWasm } },
-    };
-    const server = makeMockServer([mockEntry]);
+    const server = makeSep41Server(id, sparseWasm);
     const result = await detectTokenContract(id, server);
     expect(result).toBe("unknown");
   });
 
   it("returns cached result on second call without hitting the server again", async () => {
-    const id = "dd".repeat(32);
-    const server = makeMockServer([]);
+    const id = "cd".repeat(32);
+    const sep41Wasm = Buffer.from(
+      "transfer transfer_from burn burn_from balance allowance approve decimals name symbol",
+    );
+    const server = makeSep41Server(id, sep41Wasm);
+    // First call populates cache
     await detectTokenContract(id, server);
-    await detectTokenContract(id, server);
-    expect(server.getLedgerEntries).toHaveBeenCalledTimes(1);
+    // Reset mock, second call should not reach the server
+    (server.getLedgerEntries as jest.Mock).mockClear();
+    const result = await detectTokenContract(id, server);
+    expect(result).toBe("token");
+    expect(server.getLedgerEntries).not.toHaveBeenCalled();
   });
 
-  it("returns 'unknown' when getLedgerEntries throws", async () => {
-    const id = "ee".repeat(32);
+  it("does not cache transient RPC errors — subsequent calls retry (#262)", async () => {
+    const id = "de".repeat(32);
     const server = {
-      getLedgerEntries: jest.fn().mockRejectedValue(new Error("RPC error")),
+      getLedgerEntries: jest
+        .fn()
+        .mockRejectedValueOnce(new Error("transient RPC error"))
+        .mockRejectedValueOnce(new Error("transient RPC error"))
+        // Third call succeeds with no entry (empty contract)
+        .mockResolvedValue({ entries: [] }),
     } as unknown as StellarSdk.rpc.Server;
-    const result = await detectTokenContract(id, server);
+    const first = await detectTokenContract(id, server);
+    expect(first).toBe("unknown");
+    // The error must NOT have been cached — second call must hit the server again
+    const second = await detectTokenContract(id, server);
+    expect(second).toBe("unknown");
+    expect(
+      (server.getLedgerEntries as jest.Mock).mock.calls.length,
+    ).toBeGreaterThanOrEqual(2);
+  });
+
+  it("returns 'unknown' for an empty contractId", async () => {
+    const server = {
+      getLedgerEntries: jest.fn(),
+    } as unknown as StellarSdk.rpc.Server;
+    const result = await detectTokenContract("", server);
     expect(result).toBe("unknown");
+    expect(server.getLedgerEntries).not.toHaveBeenCalled();
+  });
+
+  it("returns 'sac' for the native XLM contract without RPC calls", async () => {
+    const server = {
+      getLedgerEntries: jest.fn(),
+    } as unknown as StellarSdk.rpc.Server;
+    expect(
+      await detectTokenContract(
+        StellarSdk.Asset.native().contractId(StellarSdk.Networks.TESTNET),
+        server,
+      ),
+    ).toBe("sac");
+    expect(server.getLedgerEntries).not.toHaveBeenCalled();
   });
 });
 
