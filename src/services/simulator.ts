@@ -696,6 +696,12 @@ export async function simulateTransaction(
   } catch {
     // ignore — cache without ledger tag
   }
+  const cacheTtlMs = SIMULATION_CACHE_TTL_MS;
+  await withSpan(
+    "cache.set",
+    () => cache.set(cacheKey, result, cacheTtlMs),
+    { "cache.key": cacheKey, "cache.backend": cache.backend },
+  );
 
   const { cacheHit: _cacheHit, ...cacheable } = result;
   const entry =

@@ -75,6 +75,8 @@ function resolveRpcUrls(network: Network): string[] {
     process.env[`${network.toUpperCase()}_RPC_URL`],
   );
   if (perNetwork.length > 0) return perNetwork;
+  // STELLAR_RPC_URL is strictly a fallback — never appended to another
+  // network's explicit pool (issue #275).
   return parseRpcUrls(process.env.STELLAR_RPC_URL);
 }
 
@@ -112,18 +114,17 @@ export function getNetworkPassphrase(network: Network = "testnet"): string {
 interface PoolEntry {
   server: StellarSdk.rpc.Server;
   url: string;
+  allowHttp: boolean;
+  headersHash: string;
   createdAt: number;
 }
 
-interface NetworkPool {
-  servers: PoolEntry[];
-  createdAt: number;
-}
+// Bounded per-URL server pool (issue #275).
+const serverPool = new Map<string, PoolEntry>();
+const MAX_POOL_SIZE = 100;
 
-const pool = new Map<Network, NetworkPool>();
-
-export function clearRpcPool(): void {
-  pool.clear();
+function buildHeadersHash(headers: Record<string, string>): string {
+  return JSON.stringify(headers);
 }
 
 function buildServer(url: string): StellarSdk.rpc.Server {
@@ -132,34 +133,82 @@ function buildServer(url: string): StellarSdk.rpc.Server {
   return new StellarSdk.rpc.Server(url, { allowHttp, headers } as never);
 }
 
+function getRpcPoolTtlMs(): number {
+  const parsed = parseInt(process.env.RPC_POOL_TTL_MS || "300000", 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 300000;
+}
+
 /**
- * Return the pool of RPC servers for a network, one per configured endpoint.
- * The pool is cached for RPC_POOL_TTL_MS and rebuilt when the URL set changes.
+ * Return a cached Server instance for the given URL, creating one if needed.
+ * Keyed by (url, allowHttp, headersHash) so config changes invalidate the cache.
  */
+export function getRpcServerByUrl(url: string): StellarSdk.rpc.Server {
+  const allowHttp = process.env.ALLOW_HTTP === "true";
+  const headers = getRpcHeaders();
+  const headersHash = buildHeadersHash(headers);
+  const key = `${url}|${allowHttp}|${headersHash}`;
+  const now = Date.now();
+  const ttl = getRpcPoolTtlMs();
+
+  const existing = serverPool.get(key);
+  if (existing && now - existing.createdAt < ttl) {
+    return existing.server;
+  }
+
+  // Evict oldest if at capacity.
+  if (serverPool.size >= MAX_POOL_SIZE) {
+    let oldestKey: string | undefined;
+    let oldestTime = Infinity;
+    for (const [k, v] of serverPool) {
+      if (v.createdAt < oldestTime) {
+        oldestTime = v.createdAt;
+        oldestKey = k;
+      }
+    }
+    if (oldestKey) serverPool.delete(oldestKey);
+  }
+
+  const server = new StellarSdk.rpc.Server(url, { allowHttp, headers } as never);
+  serverPool.set(key, { server, url, allowHttp, headersHash, createdAt: now });
+  return server;
+}
+
+export function clearRpcPool(): void {
+  serverPool.clear();
+  pool.clear();
+}
+
+// Network-level pool (kept for backward compat).
+interface NetworkPoolEntry {
+  servers: StellarSdk.rpc.Server[];
+  urls: string[];
+  createdAt: number;
+}
+
+const networkPool = new Map<Network, NetworkPoolEntry>();
+
+export function getRpcServers(network: Network = "testnet"): StellarSdk.rpc.Server[] {
+  const rpcPoolTtlMs = getRpcPoolTtlMs();
 export function getRpcServers(
   network: Network = "testnet",
 ): StellarSdk.rpc.Server[] {
   const rpcPoolTtlMs = parseInt(process.env.RPC_POOL_TTL_MS || "300000", 10);
   const now = Date.now();
   const { rpcUrls } = getNetworkConfig(network);
-  const entry = pool.get(network);
+  const entry = networkPool.get(network);
 
   const sameUrls =
     entry &&
-    entry.servers.length === rpcUrls.length &&
-    entry.servers.every((s, i) => s.url === rpcUrls[i]);
+    entry.urls.length === rpcUrls.length &&
+    entry.urls.every((u, i) => u === rpcUrls[i]);
 
   if (entry && sameUrls && now - entry.createdAt < rpcPoolTtlMs) {
-    return entry.servers.map((s) => s.server);
+    return entry.servers;
   }
 
-  const servers: PoolEntry[] = rpcUrls.map((url) => ({
-    server: buildServer(url),
-    url,
-    createdAt: now,
-  }));
-  pool.set(network, { servers, createdAt: now });
-  return servers.map((s) => s.server);
+  const servers = rpcUrls.map((url) => getRpcServerByUrl(url));
+  networkPool.set(network, { servers, urls: [...rpcUrls], createdAt: now });
+  return servers;
 }
 
 export function getRpcServer(

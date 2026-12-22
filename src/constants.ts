@@ -1,3 +1,5 @@
+import { env } from "./config/env";
+
 export const NETWORKS = {
   MAINNET: "mainnet",
   TESTNET: "testnet",
@@ -45,14 +47,14 @@ export const CACHE_TTL = {
 } as const;
 
 export const CACHE_TTL_MS =
-  parseInt(process.env.CACHE_TTL_MS ?? "60000", 10) || 60000;
+  env.CACHE_TTL_SECONDS * 1000;
 
 /**
  * Schema version for cached payloads. Bump this whenever the shape of a
  * cached response changes so that incompatible legacy entries are isolated
  * (and can be purged with `pnpm run cache:flush-version <version>`).
  */
-export const CACHE_SCHEMA_VERSION = "v2";
+export const CACHE_SCHEMA_VERSION = env.CACHE_SCHEMA_VERSION;
 
 /** Root namespace for all Redis keys written by this service. */
 export const CACHE_KEY_ROOT = "sfe";
@@ -79,9 +81,8 @@ export function buildCacheKeyPrefix(
   return `${CACHE_KEY_ROOT}:${version}:${namespace}:`;
 }
 
-/** Simulation result LRU cache — configurable via env vars */
-export const SIMULATION_CACHE_TTL_MS =
-  (parseInt(process.env.CACHE_TTL_SECONDS ?? "60", 10) || 60) * 1000;
+/** Simulation result LRU cache — unified around env.CACHE_TTL_SECONDS */
+export const SIMULATION_CACHE_TTL_MS = env.CACHE_TTL_SECONDS * 1000;
 export const SIMULATION_CACHE_MAX_SIZE =
   parseInt(process.env.CACHE_MAX_SIZE ?? "500", 10) || 500;
 
@@ -134,6 +135,7 @@ export enum ErrorCode {
   REQUEST_TIMEOUT = "REQUEST_TIMEOUT",
   CONTENT_TYPE_INVALID = "CONTENT_TYPE_INVALID",
   OPENAPI_SPEC_NOT_FOUND = "OPENAPI_SPEC_NOT_FOUND",
+  NOT_FOUND = "NOT_FOUND",
   INVALID_XDR = "INVALID_XDR",
   INVALID_XDR_TYPE = "INVALID_XDR_TYPE",
   MISSING_REQUIRED_FIELDS = "MISSING_REQUIRED_FIELDS",
@@ -148,7 +150,7 @@ export enum ErrorCode {
   RESOURCE_LIMIT_EXCEEDED = "RESOURCE_LIMIT_EXCEEDED",
   DEPENDENCY_FAILED = "DEPENDENCY_FAILED",
   CIRCUIT_OPEN = "CIRCUIT_OPEN",
-  XDR_DEPTH_EXCEEDED = "XDR_DEPTH_EXCEEDED",
+  SERVICE_UNAVAILABLE = "SERVICE_UNAVAILABLE",
   JOB_NOT_FOUND = "JOB_NOT_FOUND",
   UNAUTHORIZED = "UNAUTHORIZED",
   XDR_DEPTH_EXCEEDED = "XDR_DEPTH_EXCEEDED",
@@ -275,11 +277,11 @@ export function getErrorCodeByMessage(
     case HTTP_STATUS.FORBIDDEN:
       return ErrorCode.FORBIDDEN;
     case HTTP_STATUS.NOT_FOUND:
-      return ErrorCode.OPENAPI_SPEC_NOT_FOUND;
+      return ErrorCode.NOT_FOUND;
     case HTTP_STATUS.GATEWAY_TIMEOUT:
       return ErrorCode.REQUEST_TIMEOUT;
     case HTTP_STATUS.SERVICE_UNAVAILABLE:
-      return ErrorCode.CIRCUIT_OPEN;
+      return ErrorCode.SERVICE_UNAVAILABLE;
     default:
       return ErrorCode.INTERNAL_SERVER_ERROR;
   }

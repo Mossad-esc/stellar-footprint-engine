@@ -22,6 +22,9 @@ Thumbs.db
 *.wasm
 !apps/contracts/factory/wasm/crowdfund.wasm
 
+# Kiro / Cursor (local settings only, specs are tracked)
+.kiro/settings/
+.kiro/hooks/
 # Kiro (local settings, specs are tracked)
 .kiro/
 .claude/
