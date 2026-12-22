@@ -4,6 +4,9 @@ import { Network, getNetworkConfig, getRpcServer } from "../config/stellar";
 import { HTTP_STATUS } from "../constants";
 import { AppError } from "../utils/AppError";
 import { sanitizeRpcError } from "../utils/rpcErrorSanitizer";
+import { withRetry } from "../utils/retry";
+import { rpcCircuitBreaker } from "../utils/circuitBreaker";
+import { fetchRecommendedInclusionFee } from "./feeEstimator";
 
 export interface RestoreResult {
   needsRestore: boolean;
@@ -41,6 +44,20 @@ export function getRestorePreamble(
   return { transactionData: data, minResourceFee };
 }
 
+/** Resolve the base account ID for a muxed (M...) or plain (G...) source account. */
+function resolveBaseAccountId(sourceAccount: string): string {
+  if (sourceAccount.startsWith("M")) {
+    try {
+      return StellarSdk.MuxedAccount.fromAddress(sourceAccount, "0")
+        .baseAccount()
+        .accountId();
+    } catch {
+      return sourceAccount;
+    }
+  }
+  return sourceAccount;
+}
+
 export async function buildRestoreTransaction(
   xdr: string,
   network: Network = "testnet",
@@ -51,9 +68,11 @@ export async function buildRestoreTransaction(
   const tx = StellarSdk.TransactionBuilder.fromXDR(xdr, networkPassphrase);
   const inner =
     tx instanceof StellarSdk.FeeBumpTransaction ? tx.innerTransaction : tx;
-  // The SDK's parsed method discards restorePreamble when an error is present.
-  // Read the documented raw response so archived WASM error preambles survive.
-  const response = await server._simulateTransaction(inner);
+  // Use the public simulateTransaction method (not the private _simulateTransaction),
+  // wrapped with retry and the per-network circuit breaker.
+  const response = await withRetry(() =>
+    rpcCircuitBreaker.call(() => server.simulateTransaction(inner)),
+  );
   const preamble = getRestorePreamble(response);
 
   if (!preamble) {
@@ -68,15 +87,16 @@ export async function buildRestoreTransaction(
 
   const sourceAccount =
     "innerTransaction" in tx ? tx.innerTransaction.source : tx.source;
-  const account = await server.getAccount(sourceAccount);
-  // RPC computes rent from archived entry sizes, network rates and latestLedger.
-  // Ledger keys contain hashes, not WASM, so their size cannot estimate this rent.
-  const fee = (
-    BigInt(StellarSdk.BASE_FEE) + preamble.minResourceFee
-  ).toString();
+  const baseAccountId = resolveBaseAccountId(sourceAccount);
+  const account = await withRetry(() =>
+    rpcCircuitBreaker.call(() => server.getAccount(baseAccountId)),
+  );
+  // Fetch the live recommended inclusion fee (p50) instead of hardcoding BASE_FEE.
+  const inclusionFee = await fetchRecommendedInclusionFee(network);
+  const fee = (inclusionFee + preamble.minResourceFee).toString();
   const restoreTx = new StellarSdk.TransactionBuilder(account, {
     // TransactionBuilder adds SorobanTransactionData.resourceFee automatically.
-    fee: StellarSdk.BASE_FEE,
+    fee: inclusionFee.toString(),
     networkPassphrase,
   })
     .setSorobanData(preamble.transactionData)

@@ -1,5 +1,11 @@
 import { createHmac } from "crypto";
 
+jest.mock("dns/promises", () => ({
+  lookup: jest.fn(),
+}));
+
+import { lookup } from "dns/promises";
+
 import { verifySignature } from "../../middleware/hmacVerify";
 import {
   createJob,
@@ -22,10 +28,16 @@ const MOCK_SIMULATE_RESULT = {
 
 describe("webhook service", () => {
   const originalFetch = global.fetch;
+  const mockLookup = lookup as jest.Mock;
+
+  beforeEach(() => {
+    mockLookup.mockResolvedValue([{ address: "93.184.216.34", family: 4 }]);
+  });
 
   afterEach(() => {
     global.fetch = originalFetch;
     delete process.env.WEBHOOK_SECRET;
+    jest.clearAllMocks();
   });
 
   it("creates a job for a valid HTTPS webhook URL", () => {
@@ -94,6 +106,15 @@ describe("webhook service", () => {
     expect(signature).toBe(expectedSig);
   });
 
+    expect(mockFetch).toHaveBeenCalledWith("https://example.com/hook", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Webhook-Signature": `sha256=${expectedSig}`,
+      },
+      body: expectedBody,
+      signal: expect.any(AbortSignal),
+    });
   it("omits X-Signature-SHA256 when WEBHOOK_SECRET is not set", async () => {
     const mockFetch = jest.fn().mockResolvedValue({ ok: true });
     global.fetch = mockFetch as unknown as typeof fetch;
@@ -103,6 +124,24 @@ describe("webhook service", () => {
 
     const [, init] = mockFetch.mock.calls[0];
     expect(init.headers["X-Signature-SHA256"]).toBeUndefined();
+  });
+
+  it("rejects SSRF URLs (loopback 127.0.0.1)", async () => {
+    mockLookup.mockResolvedValue([{ address: "127.0.0.1", family: 4 }]);
+    const jobId = createJob("https://127.0.0.1/hook");
+    await deliverWebhook(jobId, MOCK_SIMULATE_RESULT);
+    const job = getJob(jobId);
+    expect(job?.status).toBe("failed");
+  });
+
+  it("rejects SSRF URLs (cloud metadata 169.254.169.254)", async () => {
+    mockLookup.mockResolvedValue([
+      { address: "169.254.169.254", family: 4 },
+    ]);
+    const jobId = createJob("https://169.254.169.254/latest");
+    await deliverWebhook(jobId, MOCK_SIMULATE_RESULT);
+    const job = getJob(jobId);
+    expect(job?.status).toBe("failed");
   });
 
   it("retries failed deliveries and marks job failed when retries are exhausted", async () => {

@@ -92,7 +92,7 @@ describe("validateXdr", () => {
     const result = validateXdr(txXDR, "testnet");
     expect(result.valid).toBe(false);
     expect(result.errors).toContain(
-      "Transaction must contain at least one Soroban invokeHostFunction operation",
+      "Transaction must contain at least one Soroban operation (invokeHostFunction, extendFootprintTtl, or restoreFootprint)",
     );
   });
 
@@ -103,7 +103,7 @@ describe("validateXdr", () => {
     expect(result.errors).toEqual([]);
   });
 
-  it("returns warning when transaction contains additional non-Soroban operations", () => {
+  it("returns invalid when Soroban transaction has more than one operation", () => {
     const dummyAccount = new StellarSdk.Account(
       StellarSdk.Keypair.random().publicKey(),
       "1",
@@ -132,18 +132,66 @@ describe("validateXdr", () => {
 
     const txXDR = transaction.toXDR();
     const result = validateXdr(txXDR, "testnet");
-    expect(result.valid).toBe(true);
-    expect(result.errors).toEqual([]);
-    expect(result.warnings).toEqual([
-      expect.stringContaining("non-Soroban operation"),
-    ]);
+    expect(result.valid).toBe(false);
+    expect(result.errors).toContain(
+      "Soroban transactions must contain exactly one operation",
+    );
   });
 
-  it("handles oversized XDR", () => {
-    const oversized = "AAAA".repeat(30000); // 120KB valid base64
+  it("validates restoreFootprint as a valid Soroban operation", () => {
+    const dummyAccount = new StellarSdk.Account(
+      StellarSdk.Keypair.random().publicKey(),
+      "1",
+    );
+    const transaction = new StellarSdk.TransactionBuilder(dummyAccount, {
+      fee: "10000",
+      networkPassphrase: testnetPassphrase,
+    })
+      .addOperation(StellarSdk.Operation.restoreFootprint({}))
+      .setTimeout(StellarSdk.TimeoutInfinite)
+      .build();
+
+    const txXDR = transaction.toXDR();
+    const result = validateXdr(txXDR, "testnet");
+    expect(result.valid).toBe(true);
+    expect(result.errors).toEqual([]);
+  });
+
+  it("validates extendFootprintTtl as a valid Soroban operation", () => {
+    const dummyAccount = new StellarSdk.Account(
+      StellarSdk.Keypair.random().publicKey(),
+      "1",
+    );
+    const transaction = new StellarSdk.TransactionBuilder(dummyAccount, {
+      fee: "10000",
+      networkPassphrase: testnetPassphrase,
+    })
+      .addOperation(
+        StellarSdk.Operation.extendFootprintTtl({ extendTo: 100 }),
+      )
+      .setTimeout(StellarSdk.TimeoutInfinite)
+      .build();
+
+    const txXDR = transaction.toXDR();
+    const result = validateXdr(txXDR, "testnet");
+    expect(result.valid).toBe(true);
+    expect(result.errors).toEqual([]);
+  });
+
+  it("handles oversized decoded XDR (>100KB decoded bytes)", () => {
+    const oversized = "AAAA".repeat(35000); // ~105KB decoded bytes
     const result = validateXdr(oversized, "testnet");
     expect(result.valid).toBe(false);
     expect(result.errors).toContain("XDR too large: maximum 100kb");
+  });
+
+  it("accepts 80KB decoded XDR within size limit", () => {
+    // 80KB decoded = ~106667 base64 chars (80 * 1024 * 4 / 3)
+    const validSize = "AAAA".repeat(27000); // ~81KB decoded bytes
+    const result = validateXdr(validSize, "testnet");
+    // Fails at parse (not valid XDR), not at size check
+    expect(result.valid).toBe(false);
+    expect(result.errors).not.toContain("XDR too large: maximum 100kb");
   });
 
   it("returns error for missing network configuration", () => {

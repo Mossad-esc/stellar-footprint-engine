@@ -92,6 +92,10 @@ export const BATCH_MAX_SIZE =
     ? _batchMaxSizeEnv
     : 10;
 
+export const MAX_XDR_DEPTH = 32;
+
+/** Maximum allowed total node count when decoding recursive XDR structures. */
+export const MAX_XDR_NODES = 5000;
 /**
  * Maximum RPC response payload size accepted before the response is rejected.
  * Configurable via RPC_MAX_PAYLOAD_BYTES env var. Default: 10 MB.
