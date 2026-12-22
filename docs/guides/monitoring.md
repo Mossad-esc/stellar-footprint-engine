@@ -58,6 +58,15 @@ histogram_quantile(0.95, rate(http_request_duration_seconds_bucket[5m]))
 |---|---|---|---|
 | `cache_hits_total` | Counter | `cache_type` | Cache hits (label value: `simulation`) |
 | `cache_misses_total` | Counter | `cache_type` | Cache misses |
+| `cache_l1_hits_total` | Counter | `cache_type` | Total number of L1 (in-memory) cache hits |
+| `cache_l1_misses_total` | Counter | `cache_type` | Total number of L1 (in-memory) cache misses |
+| `cache_l2_hits_total` | Counter | `cache_type` | Total number of L2 (Redis) cache hits |
+| `cache_l2_misses_total` | Counter | `cache_type` | Total number of L2 (Redis) cache misses |
+| `cache_operations_total` | Counter | `tier`, `operation`, `status` | Total cache operations by tier, operation, and status |
+| `cache_memory_keys_count` | Gauge | — | Number of keys in the in-memory cache |
+| `cache_memory_bytes_estimate` | Gauge | — | Estimated memory usage of the in-memory cache in bytes |
+| `cache_evictions_total` | Counter | `tier` | Total number of cache evictions |
+| `cache_emergency_trims_total` | Counter | — | Total number of emergency heap-pressure trims |
 | `cache_operation_duration_seconds` | Histogram | `operation` (`get`/`set`), `backend` | Cache latency; buckets: 0.5ms–500ms |
 
 **Key derived query**
@@ -70,11 +79,14 @@ histogram_quantile(0.95, rate(http_request_duration_seconds_bucket[5m]))
 ) * 100
 ```
 
-### RPC / Infrastructure Metrics
+### RPC / Infrastructure & Singleflight Metrics
 
 | Metric | Type | Labels | Description |
 |---|---|---|---|
 | `rpc_errors_total` | Counter | `network`, `error_type` | RPC errors by network and error category |
+| `rpc_hedged_requests_total` | Counter | `result` (`dispatched`/`won`) | Total hedged RPC requests dispatched and their win rate |
+| `singleflight_coalesced_total` | Counter | — | Total number of coalesced singleflight requests |
+| `singleflight_pending_total` | Gauge | — | Number of currently pending singleflight calls |
 
 ### Node.js Default Metrics (auto-collected)
 
@@ -161,65 +173,28 @@ The dashboard includes panels for: request rate, error rate, P50/P95/P99 latency
 
 ---
 
-## Alerting Recommendations
+## Alerting Rules (`monitoring/prometheus/alerts.yml`)
 
-Add these alert rules to Prometheus (`prometheus.yml` → `rule_files`):
+Production alert rules are defined in `monitoring/prometheus/alerts.yml` and loaded by `monitoring/prometheus.yml` via `rule_files`:
 
-```yaml
-groups:
-  - name: stellar-footprint-service
-    rules:
-      - alert: HighErrorRate
-        expr: |
-          (
-            rate(http_requests_total{job="stellar-footprint-service", status_code=~"5.."}[5m])
-            / rate(http_requests_total{job="stellar-footprint-service"}[5m])
-          ) > 0.05
-        for: 2m
-        labels:
-          severity: critical
-        annotations:
-          summary: "Error rate > 5% for 2 minutes"
+| Alert | Severity | Condition | `for` |
+|---|---|---|---|
+| `StellarRpcCircuitBreakerOpen` | `critical` | `rpc_circuit_breaker_state == 2` | `30s` |
+| `HighSimulationErrorRate` | `warning` | Simulation failure rate > 5% over 5m | `5m` |
+| `StellarRpcHighLatency` | `warning` | `simulate_duration_seconds_bucket` p95 > 2s over 5m | `5m` |
+| `RedisCacheUnavailable` | `critical` | `redis_up == 0` | `1m` |
+| `HighMemoryUtilization` | `warning` | Container memory working set / limit > 85% | `5m` |
 
-      - alert: HighLatencyP95
-        expr: |
-          histogram_quantile(
-            0.95,
-            rate(http_request_duration_seconds_bucket{job="stellar-footprint-service"}[5m])
-          ) > 1
-        for: 5m
-        labels:
-          severity: warning
-        annotations:
-          summary: "P95 latency > 1 s for 5 minutes"
+### Validating and Unit Testing Alerts
 
-      - alert: LowCacheHitRate
-        expr: |
-          (
-            rate(cache_hits_total[5m])
-            / (rate(cache_hits_total[5m]) + rate(cache_misses_total[5m]))
-          ) < 0.5
-        for: 10m
-        labels:
-          severity: warning
-        annotations:
-          summary: "Cache hit rate below 50% for 10 minutes"
+Prometheus alert rules are verified in CI using `promtool` against unit tests in `monitoring/prometheus/alerts.test.yml`:
 
-      - alert: RpcErrorSpike
-        expr: rate(rpc_errors_total[5m]) > 1
-        for: 2m
-        labels:
-          severity: critical
-        annotations:
-          summary: "RPC error rate > 1/s — circuit breaker may open"
+```bash
+# Syntax check
+promtool check rules monitoring/prometheus/alerts.yml
 
-      - alert: ServiceDown
-        expr: up{job="stellar-footprint-service"} == 0
-        for: 1m
-        labels:
-          severity: critical
-        annotations:
-          summary: "Stellar Footprint Service is unreachable"
+# Run unit tests
+promtool test rules monitoring/prometheus/alerts.test.yml
 ```
 
 ---
@@ -229,7 +204,7 @@ groups:
 ### Prometheus shows the target as `DOWN`
 
 1. Check the target list at http://localhost:9090/targets
-2. Confirm the service is running: `curl http://localhost:3000/health`
+2. Confirm the service is running: `curl http://localhost:3000/api/v1/health/live`
 3. Confirm metrics are exposed: `curl http://localhost:3000/metrics`
 4. Check network connectivity between the Prometheus and service containers
 
@@ -257,6 +232,39 @@ docker-compose -f docker-compose.prod.yml logs stellar-footprint-service
 |---|---|---|
 | `GRAFANA_USER` | `admin` | Grafana admin username |
 | `GRAFANA_PASSWORD` | `admin` | Grafana admin password — **change in production** |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | — | OTLP HTTP collector endpoint (e.g., `http://localhost:4318`). Tracing is disabled when unset |
+| `OTEL_SERVICE_NAME` | `stellar-footprint-service` | Service name reported in OpenTelemetry trace spans |
+
+---
+
+## Distributed Tracing (OpenTelemetry)
+
+The service supports distributed tracing via OpenTelemetry (`@opentelemetry/sdk-node`, `@opentelemetry/auto-instrumentations-node`, and `@opentelemetry/exporter-trace-otlp-http`) with W3C Trace Context (`traceparent` / `tracestate`) propagation.
+
+### Enabling Tracing
+
+Tracing is conditionally enabled at startup in `src/tracing.ts` when `OTEL_EXPORTER_OTLP_ENDPOINT` is set:
+
+```bash
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
+export OTEL_SERVICE_NAME=stellar-footprint-service
+```
+
+When `OTEL_EXPORTER_OTLP_ENDPOINT` is unset, tracing initialization is a no-op with zero overhead.
+
+### Custom Spans & Context Propagation
+
+In addition to automatic instrumentation for Express, HTTP, and Redis (`ioredis`), the simulation pipeline records custom spans:
+
+| Span Name | Description |
+|---|---|
+| `cache.get` | Cache lookup for a simulation result |
+| `cache.set` | Cache write after a successful simulation |
+| `rpc.simulateTransaction` | Upstream Stellar RPC `simulateTransaction` call |
+| `xdr.parseFootprint` | Decoding and classifying XDR footprint entries |
+| `footprint.optimize` | Merging and deduplicating transaction footprints |
+
+Incoming W3C `traceparent` headers are automatically extracted by OpenTelemetry HTTP/Express instrumentation and propagated to outgoing Stellar RPC requests.
 
 ---
 

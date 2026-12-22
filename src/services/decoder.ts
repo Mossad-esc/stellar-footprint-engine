@@ -3,6 +3,7 @@ import * as StellarSdk from "@stellar/stellar-sdk";
 import { Network, getNetworkPassphrase } from "../config/stellar";
 import { MAX_XDR_DEPTH, MAX_XDR_NODES } from "../constants";
 import { ErrorCode } from "../constants";
+import { validateXdrStructure } from "../utils/validateXdrInput";
 
 export type XdrType = "transaction" | "operation" | "ledger_key" | "auth_entry";
 
@@ -194,6 +195,15 @@ export function decodeXdr(
           type,
           error: `Unsupported type. Supported types: transaction, operation, ledger_key, auth_entry`,
         };
+    }
+
+    const structureCheck = validateXdrStructure(decoded);
+    if (!structureCheck.valid) {
+      return {
+        success: false,
+        type,
+        error: structureCheck.error,
+      };
     }
 
     return { success: true, type, decoded };

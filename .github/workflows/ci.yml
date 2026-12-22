@@ -6,13 +6,21 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   ci:
     runs-on: ubuntu-latest
 
     strategy:
+      fail-fast: false
       matrix:
-        node-version: [22.x, 24.x]
+        node-version: [22.x]
 
     steps:
       - uses: actions/checkout@v4
@@ -30,19 +38,148 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Lint
-        run: pnpm run lint
+        run: pnpm run lint --max-warnings=0
+
+      - name: Format Check
+        run: pnpm run format:check
+
+      - name: Lint OpenAPI
+        run: pnpm run lint:openapi
 
       - name: Type-check
-        run: pnpm run typecheck
+        run: pnpm run typecheck && pnpm run typecheck:test
 
-      - name: Test
-        run: pnpm test
-
-      - name: Coverage
-        run: npm run test:coverage
+      - name: Test & Coverage
+        run: pnpm run test:coverage
 
       - name: Build
         run: pnpm run build
 
-      - name: Audit
-        run: pnpm audit --audit-level=high || true
+      - name: Validate API Collections (Bruno)
+        run: |
+          cp -n .env.example .env || true
+          PORT=3000 NODE_ENV=test node -r tsconfig-paths/register dist/index.js &
+          SERVER_PID=$!
+          trap "kill $SERVER_PID 2>/dev/null || true" EXIT
+          READY=false
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:3000/api/v1/health/live > /dev/null; then
+              READY=true
+              break
+            fi
+            sleep 1
+          done
+          if [ "$READY" != "true" ]; then
+            echo "Server failed to become ready within 30s"
+            exit 1
+          fi
+          cd docs/bruno && npx --yes @usebruno/cli@1.40.0 run --env local
+
+  ts-sdk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22.x
+
+      - name: Install TS SDK dependencies
+        working-directory: packages/sdk
+        run: pnpm install --no-frozen-lockfile
+
+      - name: Type-check TS SDK
+        working-directory: packages/sdk
+        run: pnpm run typecheck
+
+      - name: Test TS SDK
+        working-directory: packages/sdk
+        run: pnpm test
+
+      - name: Build TS SDK
+        working-directory: packages/sdk
+        run: pnpm run build
+
+      - name: Check package types (arethetypeswrong)
+        working-directory: packages/sdk
+        run: npx --yes @arethetypeswrong/cli --pack .
+
+  helm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.14.0
+
+      - name: Helm lint
+        run: helm lint charts/stellar-footprint-service
+
+      - name: Helm template (default values)
+        run: helm template charts/stellar-footprint-service > /tmp/rendered-default.yaml
+
+      - name: Helm template (ingress + Redis enabled)
+        run: |
+          helm template charts/stellar-footprint-service \
+            --set ingress.enabled=true \
+            --set ingress.hosts[0].host=example.com \
+            --set ingress.hosts[0].paths[0].path=/ \
+            --set ingress.hosts[0].paths[0].pathType=Prefix \
+            --set ingress.tls[0].secretName=test-tls \
+            --set ingress.tls[0].hosts[0]=example.com \
+            --set redis.enabled=true \
+            > /tmp/rendered-extras.yaml
+
+      - name: Install kubeconform
+        run: |
+          curl -sL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz \
+            | tar -xz -C /tmp kubeconform
+          chmod +x /tmp/kubeconform
+
+      - name: Validate rendered manifests (default)
+        run: /tmp/kubeconform -summary -ignore-missing-schemas /tmp/rendered-default.yaml
+
+      - name: Validate rendered manifests (ingress + Redis)
+        run: /tmp/kubeconform -summary -ignore-missing-schemas /tmp/rendered-extras.yaml
+
+  python-sdk:
+    name: Python SDK (lint, typecheck, test, wheel)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python SDK with dev dependencies
+        run: pip install -e "packages/python-sdk[dev]" hatch
+
+      - name: Lint (ruff)
+        run: ruff check packages/python-sdk
+
+      - name: Type-check (mypy --strict)
+        run: mypy --strict packages/python-sdk/stellar_footprint
+
+      - name: Test (pytest)
+        run: pytest packages/python-sdk --tb=short -q
+
+      - name: Build wheel and verify py.typed
+        working-directory: packages/python-sdk
+        run: |
+          hatch build -t wheel
+          python -c '
+          import glob, zipfile
+          wheels = glob.glob("dist/*.whl")
+          assert wheels, "No wheel built"
+          with zipfile.ZipFile(wheels[0]) as zf:
+              names = zf.namelist()
+              assert "stellar_footprint/py.typed" in names, f"py.typed missing from {names}"
+          '

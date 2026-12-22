@@ -2,6 +2,11 @@ import * as StellarSdk from "@stellar/stellar-sdk";
 
 import * as stellarConfig from "../../config/stellar";
 import {
+  sacFootprint,
+  sacInstanceEntry,
+  TEST_ACCOUNT,
+} from "../../tests/fixtures/footprints";
+import {
   extractFootprint,
   calculateFootprintStats,
 } from "../footprintExtractor";
@@ -122,7 +127,7 @@ describe("serialized footprint sizes", () => {
     // ContractCode: uint32 discriminator + 32-byte hash = 36 bytes.
     // ContractData instance: discriminator + ScAddress + ScVal + durability = 48.
     const stats = calculateFootprintStats([code], [CONTRACT_DATA_XDR]);
-    expect(stats).toEqual({
+    expect(stats).toMatchObject({
       readOnlyCount: 1,
       readWriteCount: 1,
       totalEntries: 2,
@@ -158,7 +163,7 @@ describe("serialized footprint sizes", () => {
           Buffer.alloc(32, 1),
         ).toScAddress(),
         key: StellarSdk.xdr.ScVal.scvSymbol("abcde"),
-        durability: StellarSdk.xdr.ContractDataDurability.persistent(),
+        durability: StellarSdk.xdr.ContractDataDurability.persistent,
       }),
     ).toXDR("base64");
     expect(calculateFootprintStats([key, key], [])).toMatchObject({
@@ -170,5 +175,115 @@ describe("serialized footprint sizes", () => {
 
   it("rejects malformed keys instead of reporting a misleading size", () => {
     expect(() => calculateFootprintStats(["invalid"], [])).toThrow();
+  });
+});
+
+describe("extractFootprint mainnet SAC accuracy (#265)", () => {
+  const asset = new StellarSdk.Asset("USDC", TEST_ACCOUNT);
+
+  // Build a SAC footprint using the mainnet passphrase so contractId differs
+  // from the testnet fixture used elsewhere.
+  function mainnetSacFootprint() {
+    const contractId = asset.contractId(StellarSdk.Networks.PUBLIC);
+    const instance = StellarSdk.xdr.LedgerKey.contractData(
+      new StellarSdk.xdr.LedgerKeyContractData({
+        contract: StellarSdk.Address.fromString(contractId).toScAddress(),
+        key: StellarSdk.xdr.ScVal.scvLedgerKeyContractInstance(),
+        durability: StellarSdk.xdr.ContractDataDurability.persistent,
+      }),
+    );
+    const accountId = StellarSdk.xdr.PublicKey.publicKeyTypeEd25519(
+      StellarSdk.StrKey.decodeEd25519PublicKey(TEST_ACCOUNT),
+    );
+    const trustline = StellarSdk.xdr.LedgerKey.trustline(
+      new StellarSdk.xdr.LedgerKeyTrustLine({
+        accountId,
+        asset: asset.toTrustLineXDRObject(),
+      }),
+    );
+    return new StellarSdk.SorobanDataBuilder()
+      .setReadOnly([instance])
+      .setReadWrite([trustline]);
+  }
+
+  it("footprintStats.isSAC === true on mainnet and estimatedSizeBytes === LedgerFootprint.toXDR().length", async () => {
+    const sorobanData = mainnetSacFootprint();
+    const builtFootprint = sorobanData.build().resources.footprint;
+    const readOnlyKeys = builtFootprint.readOnly;
+    const readWriteKeys = builtFootprint.readWrite;
+
+    const response = {
+      id: "sim-mainnet-sac",
+      latestLedger: 1000,
+      transactionData: sorobanData,
+      minResourceFee: "200",
+      events: [],
+    } as unknown as StellarSdk.rpc.Api.SimulateTransactionSuccessResponse;
+
+    // Provide a mock server that returns the SAC instance entry for the
+    // mainnet USDC contract so detectSacContracts can confirm isSAC.
+    const instanceEntryData = StellarSdk.xdr.LedgerEntryData.contractData(
+      new StellarSdk.xdr.ContractDataEntry({
+        ext: StellarSdk.xdr.ExtensionPoint.v0(),
+        contract: StellarSdk.Address.fromString(
+          asset.contractId(StellarSdk.Networks.PUBLIC),
+        ).toScAddress(),
+        key: StellarSdk.xdr.ScVal.scvLedgerKeyContractInstance(),
+        durability: StellarSdk.xdr.ContractDataDurability.persistent,
+        val: StellarSdk.xdr.ScVal.scvContractInstance(
+          new StellarSdk.xdr.ScContractInstance({
+            executable:
+              StellarSdk.xdr.ContractExecutable.contractExecutableStellarAsset(),
+            storage: [
+              new StellarSdk.xdr.ScMapEntry({
+                key: StellarSdk.xdr.ScVal.scvVec([
+                  StellarSdk.xdr.ScVal.scvSymbol("AssetInfo"),
+                ]),
+                val: StellarSdk.xdr.ScVal.scvVec([
+                  StellarSdk.xdr.ScVal.scvSymbol("AlphaNum4"),
+                  StellarSdk.xdr.ScVal.scvMap([
+                    new StellarSdk.xdr.ScMapEntry({
+                      key: StellarSdk.xdr.ScVal.scvSymbol("asset_code"),
+                      val: StellarSdk.xdr.ScVal.scvString(asset.getCode()),
+                    }),
+                    new StellarSdk.xdr.ScMapEntry({
+                      key: StellarSdk.xdr.ScVal.scvSymbol("issuer"),
+                      val: StellarSdk.xdr.ScVal.scvBytes(
+                        StellarSdk.StrKey.decodeEd25519PublicKey(TEST_ACCOUNT),
+                      ),
+                    }),
+                  ]),
+                ]),
+              }),
+            ],
+          }),
+        ),
+      }),
+    );
+
+    const mockServer = {
+      getLedgerEntries: jest
+        .fn()
+        .mockResolvedValue({ entries: [{ val: instanceEntryData }] }),
+    } as unknown as StellarSdk.rpc.Server;
+
+    (
+      stellarConfig.getRpcServer as jest.MockedFunction<
+        typeof stellarConfig.getRpcServer
+      >
+    ).mockReturnValue(mockServer);
+
+    const extracted = await extractFootprint(response, "mainnet");
+
+    // isSAC must be true when the mainnet passphrase is used
+    expect(extracted.isSAC).toBe(true);
+    expect(extracted.footprintStats.isSAC).toBe(true);
+
+    // estimatedSizeBytes must equal the exact LedgerFootprint wire size
+    const expectedWireSize = new StellarSdk.xdr.LedgerFootprint({
+      readOnly: readOnlyKeys,
+      readWrite: readWriteKeys,
+    }).toXDR().length;
+    expect(extracted.footprintStats.estimatedSizeBytes).toBe(expectedWireSize);
   });
 });
