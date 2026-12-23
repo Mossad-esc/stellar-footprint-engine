@@ -338,6 +338,17 @@ export async function simulate(
         const duration = (Date.now() - start) / 1000;
         metrics.recordSimulation(net, result.success);
         metrics.recordSimulationDuration(net, duration);
+        const ip =
+          (req.headers["x-forwarded-for"] as string)?.split(",")[0]?.trim() ||
+          req.socket.remoteAddress ||
+          "unknown";
+        recordHistory(ip, {
+          timestamp: new Date().toISOString(),
+          network: net,
+          success: result.success,
+          readOnlyCount: result.footprint?.readOnly.length ?? 0,
+          readWriteCount: result.footprint?.readWrite.length ?? 0,
+        });
         return deliverWebhook(jobId, result);
       })
       .catch((err: unknown) => {
@@ -392,6 +403,18 @@ export async function simulate(
               HTTP_STATUS.UNPROCESSABLE_ENTITY,
             ),
         };
+
+    const ip =
+      (req.headers["x-forwarded-for"] as string)?.split(",")[0]?.trim() ||
+      req.socket.remoteAddress ||
+      "unknown";
+    recordHistory(ip, {
+      timestamp: new Date().toISOString(),
+      network: net,
+      success: result.success,
+      readOnlyCount: result.footprint?.readOnly.length ?? 0,
+      readWriteCount: result.footprint?.readWrite.length ?? 0,
+    });
 
     res.setHeader("X-Cache", result.cacheHit ? "HIT" : "MISS");
     res.setHeader("X-Simulation-Mode", "live");
@@ -1268,6 +1291,7 @@ export interface HistoryEntry {
 
 const HISTORY_MAX = 100;
 const HISTORY_TTL_MS = 24 * 60 * 60 * 1000; // 24 h
+const MAX_HISTORY_IPS = 10_000;
 
 // ip -> array of entries (newest last)
 const historyStore = new Map<
@@ -1275,7 +1299,24 @@ const historyStore = new Map<
   { entry: HistoryEntry; expiresAt: number }[]
 >();
 
+function sweepExpiredIPs(): void {
+  const now = Date.now();
+  for (const [ip, list] of historyStore.entries()) {
+    const filtered = list.filter((e) => e.expiresAt > now);
+    if (filtered.length === 0) {
+      historyStore.delete(ip);
+    } else {
+      historyStore.set(ip, filtered);
+    }
+  }
+  while (historyStore.size > MAX_HISTORY_IPS) {
+    const oldestKey = historyStore.keys().next().value;
+    if (oldestKey) historyStore.delete(oldestKey);
+  }
+}
+
 export function recordHistory(ip: string, entry: HistoryEntry): void {
+  sweepExpiredIPs();
   let list = historyStore.get(ip) ?? [];
   // Evict expired
   const now = Date.now();
@@ -1283,6 +1324,11 @@ export function recordHistory(ip: string, entry: HistoryEntry): void {
   list.push({ entry, expiresAt: now + HISTORY_TTL_MS });
   if (list.length > HISTORY_MAX) list.shift();
   historyStore.set(ip, list);
+  // Enforce max-IP cap
+  if (historyStore.size > MAX_HISTORY_IPS) {
+    const oldestKey = historyStore.keys().next().value;
+    if (oldestKey) historyStore.delete(oldestKey);
+  }
 }
 
 export function getSimulateHistory(
@@ -1531,6 +1577,27 @@ export function getSimulationJob(
 }
 
 // ---------------------------------------------------------------------------
+// #279 — Admin cache invalidation for a specific contract
+// ---------------------------------------------------------------------------
+
+export async function invalidateContractCacheController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  const { contractId } = req.params as { contractId?: string };
+  if (!contractId) {
+    return next(
+      new AppError("Missing contractId", HTTP_STATUS.BAD_REQUEST),
+    );
+  }
+  try {
+    const cache = getCache();
+    await cache.deleteContract(contractId);
+    res
+      .status(HTTP_STATUS.OK)
+      .json({ message: `Cache invalidated for contract: ${contractId}` });
+  } catch (err: unknown) {
 // #40 — GET /rpc/status — Live RPC pool stats and circuit breaker state
 // ---------------------------------------------------------------------------
 
@@ -1566,6 +1633,26 @@ export function rpcStatus(
 }
 
 // ---------------------------------------------------------------------------
+// #279 — RPC status endpoint
+// ---------------------------------------------------------------------------
+
+export async function rpcStatus(
+  _req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const state = rpcCircuitBreaker.getState();
+    const cache = getCache();
+    res.status(HTTP_STATUS.OK).json({
+      success: true,
+      data: {
+        circuitBreaker: state,
+        cacheBackend: cache.backend,
+        timestamp: new Date().toISOString(),
+      },
+    });
+  } catch (err: unknown) {
 // POST /simulate/jobs/:jobId/retry — manually redeliver a dead-lettered webhook
 // ---------------------------------------------------------------------------
 
@@ -1670,6 +1757,119 @@ export async function contractTtl(
   }
 }
 
+// ---------------------------------------------------------------------------
+// #280 — JSON-RPC 2.0 gateway
+// ---------------------------------------------------------------------------
+
+export async function rpcGateway(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  const { method, params, id } = req.body as {
+    method?: string;
+    params?: unknown;
+    id?: string | number;
+  };
+
+  if (!method || typeof method !== "string") {
+    res.status(HTTP_STATUS.BAD_REQUEST).json({
+      jsonrpc: "2.0",
+      id: id ?? null,
+      error: {
+        code: -32600,
+        message: "Invalid Request",
+      },
+    });
+    return;
+  }
+
+  const resolveParams = (): { xdr?: string; network?: Network } => {
+    if (Array.isArray(params)) {
+      const [xdr, network] = params as [string?, Network?];
+      return { xdr, network };
+    }
+    if (params && typeof params === "object" && !Array.isArray(params)) {
+      return params as { xdr?: string; network?: Network };
+    }
+    return {};
+  };
+
+  const { xdr, network } = resolveParams();
+  const net: Network = (network as Network) || DEFAULT_NETWORK;
+
+  if (
+    net !== NETWORKS.MAINNET &&
+    net !== NETWORKS.TESTNET &&
+    net !== NETWORKS.FUTURENET
+  ) {
+    res.status(HTTP_STATUS.BAD_REQUEST).json({
+      jsonrpc: "2.0",
+      id,
+      error: {
+        code: -32602,
+        message: "Invalid params: network must be mainnet, testnet, or futurenet",
+      },
+    });
+    return;
+  }
+
+  if (!xdr || typeof xdr !== "string") {
+    res.status(HTTP_STATUS.BAD_REQUEST).json({
+      jsonrpc: "2.0",
+      id,
+      error: {
+        code: -32602,
+        message: "Invalid params: xdr is required",
+      },
+    });
+    return;
+  }
+
+  const xdrCheck = validateXdrInput(xdr);
+  if (!xdrCheck.valid) {
+    res.status(HTTP_STATUS.BAD_REQUEST).json({
+      jsonrpc: "2.0",
+      id,
+      error: {
+        code: -32602,
+        message: xdrCheck.error,
+      },
+    });
+    return;
+  }
+
+  try {
+    if (method === "estimateFee") {
+      const result = await estimateFee("0", "0", net);
+      res.status(HTTP_STATUS.OK).json({
+        jsonrpc: "2.0",
+        id,
+        result,
+      });
+      return;
+    }
+
+    res.status(HTTP_STATUS.BAD_REQUEST).json({
+      jsonrpc: "2.0",
+      id,
+      error: {
+        code: -32601,
+        message: `Method not found: ${method}`,
+      },
+    });
+  } catch (err: unknown) {
+    const message =
+      err instanceof Error ? err.message : ERROR_MESSAGES.UNEXPECTED_ERROR;
+    res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({
+      jsonrpc: "2.0",
+      id,
+      error: {
+        code: -32603,
+        message: "Internal error",
+        data: message,
+      },
+    });
 export function decodeBatch(
   req: Request,
   res: Response,

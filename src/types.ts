@@ -27,6 +27,12 @@ export interface ResponseEnvelope<T = unknown> {
   code?: ErrorCode;
 }
 
+export interface FootprintEntry {
+  /** Raw base64 is retained even if the SDK cannot decode a future key. */
+  xdr: string;
+  type: "ContractData" | "ContractCode" | "Account" | "TrustLine" | "Unknown";
+  contractId?: string;
+  ttlInfo?: TtlInfo;
 /**
  * RFC 7807 Problem Details for HTTP APIs
  * @see https://www.rfc-editor.org/rfc/rfc7807
@@ -176,6 +182,31 @@ export interface TtlExtensionRecommendation {
   restoreFirst: boolean;
 }
 
+/** Shared domain types — re-exported by service modules for backward compatibility. */
+
+/**
+ * XDR decode target type.
+ */
+export type XdrType = "transaction" | "operation" | "ledger_key" | "auth_entry";
+
+/**
+ * Result of decoding an XDR envelope.
+ */
+export interface DecodeResult {
+  success: boolean;
+  type: XdrType;
+  decoded?: unknown;
+  error?: string;
+}
+
+/**
+ * Fee operation classification.
+ */
+export type FeeOperationType = "invoke" | "restore" | "extend";
+
+/**
+ * Fee estimate result.
+ */
 export type Network = "mainnet" | "testnet" | "futurenet";
 
 export type XdrType = "transaction" | "operation" | "ledger_key" | "auth_entry";
@@ -217,6 +248,48 @@ export interface FeeEstimate {
   };
 }
 
+/**
+ * Footprint input for comparison.
+ */
+export interface FootprintInput {
+  readOnly: string[];
+  readWrite: string[];
+}
+
+/**
+ * Result of comparing two footprints.
+ */
+export interface FootprintDiffResult {
+  /** Entries added in the 'after' footprint */
+  added: {
+    readOnly: string[];
+    readWrite: string[];
+  };
+  /** Entries removed in the 'after' footprint */
+  removed: {
+    readOnly: string[];
+    readWrite: string[];
+  };
+  /** Entries unchanged between before and after */
+  unchanged: {
+    readOnly: string[];
+    readWrite: string[];
+  };
+}
+
+/**
+ * Optimization statistics (single source of truth).
+ */
+export interface OptimizationStats {
+  originalReadOnlyCount: number;
+  optimizedReadOnlyCount: number;
+  removedCount: number;
+}
+
+/**
+ * Simulation result envelope returned by the public API.
+ * Aligned with SimulateResult; adds remediation, resourceExceeded, and cachedAtLedger.
+ */
 export interface DecodeResult {
   success: boolean;
   type: XdrType;
@@ -235,6 +308,8 @@ export interface SimulationEnvelope {
   simulatedAt?: string;
   upgradedFromV0?: boolean;
   footprint?: {
+    readOnly: FootprintEntry[];
+    readWrite: FootprintEntry[];
     readOnly: unknown[];
     readWrite: unknown[];
     breakdown?: FootprintBreakdown;
@@ -247,11 +322,20 @@ export interface SimulationEnvelope {
   ttl?: Record<string, TtlInfo>;
   ttlWarnings?: string[];
   optimized?: boolean;
+  rawFootprint?: {
+    readOnly: string[];
+    readWrite: string[];
+  };
   rawFootprint?: FootprintInput;
   footprintStats?: FootprintStats;
   invocation?: ContractInvocation;
   authEntries?: AuthEntry[];
   events?: ContractEvent[];
+  cost?: {
+    cpuInsns: string;
+    memBytes: string;
+    ttlExtension?: TtlExtensionRecommendation;
+  };
   cost?: SimulationCost;
   resourceFee?: string;
   error?: string;
@@ -266,6 +350,12 @@ export interface SimulationEnvelope {
   cacheHit?: boolean;
   type?: string;
   warnings?: string[];
+  /** Remediation action recommended when the simulation failed. */
+  remediation?: string;
+  /** Whether the simulation exceeded resource limits. */
+  resourceExceeded?: boolean;
+  /** Ledger at which the result was cached. */
+  cachedAtLedger?: number;
 }
 
 export interface BatchSimulationItem extends SimulationEnvelope {

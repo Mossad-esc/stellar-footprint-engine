@@ -1,7 +1,12 @@
 import * as StellarSdk from "@stellar/stellar-sdk";
 
+import {
+  type FootprintDiffResult,
+  type FootprintInput,
+} from "../types";
 import { parseFootprintEntries } from "./footprintParser";
 
+export type { FootprintDiffResult, FootprintInput } from "../types";
 /**
  * A footprint input for comparison
  */

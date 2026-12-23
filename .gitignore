@@ -44,6 +44,8 @@ snapshots/
 *.snap.new
 proptest-regressions/
 .vitest-cache/
+proptest-regressions/
+.vitest-cache/
 # Test snapshots / artifacts
 apps/contracts/*/test_snapshots/
 proptest-regressions/

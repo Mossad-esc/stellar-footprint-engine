@@ -40,6 +40,8 @@ import {
   supportedNetworks,
   simulateDryRun,
   getSimulateHistory,
+  rpcStatus,
+  rpcGateway,
   rpcGateway,
   rpcStatus,
   contractTtl,
@@ -52,7 +54,9 @@ import {
   simulateRateLimiter,
   decodeRateLimiter,
   feeRateLimiter,
+  rpcRateLimiter,
 } from "../middleware/rateLimiter";
+import { requireAdminKey } from "../middleware/apiKeyAuth";
 
 const router = Router();
 
@@ -205,6 +209,20 @@ router.post("/restore", restore);
 router.post("/estimate-fee", feeRateLimiter, estimateFeeController);
 
 // DELETE /cache — flush all cache entries (Redis or in-memory)
+router.delete("/cache", requireAdminKey, invalidateCache);
+
+// DELETE /cache/contract/:contractId — flush cache entries for a contract
+router.delete(
+  "/cache/contract/:contractId",
+  requireAdminKey,
+  invalidateContractCacheController,
+);
+
+// GET /rpc/status — RPC circuit breaker and cache status
+router.get("/rpc/status", requireAdminKey, rpcStatus);
+
+// POST /rpc — JSON-RPC 2.0 gateway
+router.post("/rpc", rpcRateLimiter, rpcGateway);
 router.delete("/cache", requireScope("admin:cache"), invalidateCache);
 
 // DELETE /cache/contract/:contractId — invalidate cache entries for a specific contract

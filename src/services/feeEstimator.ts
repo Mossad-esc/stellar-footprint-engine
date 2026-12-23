@@ -1,11 +1,17 @@
 import * as StellarSdk from "@stellar/stellar-sdk";
 
+import {
+  type FeeEstimate,
+  type FeeOperationType,
+} from "../types";
 import { calculateFootprintStats } from "./footprintExtractor";
 import { getRestorePreamble } from "./restorer";
 import { getRpcServer, Network, getNetworkConfig } from "../config/stellar";
 import { CircuitBreaker } from "../utils/circuitBreaker";
 import { withRetry } from "../utils/retry";
 import { sanitizeRpcError } from "../utils/rpcErrorSanitizer";
+
+export type { FeeEstimate, FeeOperationType } from "../types";
 
 // Stellar fee constants (CAP-0046)
 // 1 XLM = 10_000_000 stroops
@@ -66,20 +72,6 @@ export interface FeeEstimateOptions {
   xdr?: string;
   extendTo?: number;
   footprint?: { readOnly: string[]; readWrite: string[] };
-}
-
-export interface FeeEstimate {
-  baseFee: string;
-  resourceFee: string;
-  totalFee: string;
-  feeInXLM: string;
-  operationType?: FeeOperationType;
-  breakdown?: {
-    baseFee: string;
-    writeFee: string;
-    refundableFee: string;
-    otherResourceFee: string;
-  };
 }
 
 export interface DetailedFeeBreakdown {

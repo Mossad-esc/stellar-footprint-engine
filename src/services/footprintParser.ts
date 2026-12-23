@@ -1,6 +1,9 @@
 import * as StellarSdk from "@stellar/stellar-sdk";
 
 import {
+  type FootprintEntry,
+} from "../types";
+import { ContractInvocation } from "../types";
   AssetInfo,
   ContractInvocation,
   ContractType,
@@ -12,6 +15,8 @@ import {
 } from "../types";
 
 export type { ContractType };
+
+export type { FootprintEntry } from "../types";
 
 /**
  * Types of ledger keys that can appear in a footprint

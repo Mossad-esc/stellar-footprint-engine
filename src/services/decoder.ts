@@ -1,5 +1,11 @@
 import * as StellarSdk from "@stellar/stellar-sdk";
 
+import {
+  type DecodeResult,
+  type XdrType,
+} from "../types";
+
+export type { DecodeResult, XdrType } from "../types";
 import { Network, getNetworkPassphrase } from "../config/stellar";
 import { MAX_XDR_DEPTH, MAX_XDR_NODES } from "../constants";
 import { ErrorCode } from "../constants";

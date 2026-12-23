@@ -1,4 +1,7 @@
 import type { FootprintEntry } from "./footprintParser";
+import { type OptimizationStats } from "../types";
+
+export type { OptimizationStats } from "../types";
 import { logger } from "../utils/logger";
 
 /**
@@ -26,6 +29,7 @@ export interface OptimizationResult {
     readOnly: FootprintEntry[];
     readWrite: FootprintEntry[];
   };
+  stats: OptimizationStats;
   stats: FootprintStats;
 }
 
