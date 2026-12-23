@@ -1,5 +1,25 @@
 import { ErrorCode } from "./constants";
 
+/**
+ * A single configured API key together with the scopes it grants.
+ * Used by the RBAC-aware API key auth middleware.
+ */
+export interface ScopedApiKey {
+  /** The raw API key value presented by the client. */
+  key: string;
+  /** Granular permissions granted to this key (e.g. "simulate:read", "admin:cache"). */
+  scopes: string[];
+}
+
+/**
+ * Scopes that can be granted to an API key.
+ */
+export type ApiKeyScope =
+  | "simulate:read"
+  | "simulate:batch"
+  | "admin:cache"
+  | "admin:metrics";
+
 export interface ResponseEnvelope<T = unknown> {
   success: boolean;
   data?: T;
@@ -13,6 +33,21 @@ export interface FootprintEntry {
   type: "ContractData" | "ContractCode" | "Account" | "TrustLine" | "Unknown";
   contractId?: string;
   ttlInfo?: TtlInfo;
+/**
+ * RFC 7807 Problem Details for HTTP APIs
+ * @see https://www.rfc-editor.org/rfc/rfc7807
+ */
+export interface ProblemDetails {
+  /** URI reference identifying the problem type (links to documentation). */
+  type: string;
+  /** Short human-readable summary of the problem type. */
+  title: string;
+  /** HTTP status code. */
+  status: number;
+  /** Human-readable explanation specific to this occurrence. */
+  detail: string;
+  /** URI reference identifying the specific occurrence (request path). */
+  instance: string;
 }
 
 export interface FootprintStats {
@@ -97,13 +132,20 @@ export interface AuthorizationInvocation {
   subInvocations: AuthorizationInvocation[];
 }
 
+export interface SignerWeight {
+  /** Ed25519 public key (G...) of a supplied signer. */
+  publicKey: string;
+  /** Weight from the account entry; null when account data is unavailable. */
+  weight: number | null;
+}
+
 export interface SignerThresholdReport {
   /** Reports are per tree, so signatures for different payloads cannot be combined. */
   invocationXdr: string;
   accountId: string;
   authorizationLevel: AuthorizationLevel;
   /** Each supplied signer appears once. Missing account data means unknown weight. */
-  signers: { publicKey: string; weight: number | null }[];
+  signers: SignerWeight[];
   thresholdRequired: number | null;
   totalWeight: number | null;
   /** Weight comparison only; custom contract authorization cannot be checked locally. */
@@ -165,6 +207,33 @@ export type FeeOperationType = "invoke" | "restore" | "extend";
 /**
  * Fee estimate result.
  */
+export type Network = "mainnet" | "testnet" | "futurenet";
+
+export type XdrType = "transaction" | "operation" | "ledger_key" | "auth_entry";
+
+export type FeeOperationType = "invoke" | "restore" | "extend";
+
+export interface FootprintInput {
+  readOnly: string[];
+  readWrite: string[];
+}
+
+export interface FootprintDiffResult {
+  added: FootprintInput;
+  removed: FootprintInput;
+  unchanged: FootprintInput;
+  /**
+   * Keys that moved between readOnly and readWrite (RO↔RW transitions).
+   * Surfaces access-mode changes as structured JSON without breaking the
+   * backward-compatible added/removed/unchanged fields.
+   */
+  modified: Array<{
+    xdr: string;
+    from: "readOnly" | "readWrite";
+    to: "readOnly" | "readWrite";
+  }>;
+}
+
 export interface FeeEstimate {
   baseFee: string;
   resourceFee: string;
@@ -221,6 +290,19 @@ export interface OptimizationStats {
  * Simulation result envelope returned by the public API.
  * Aligned with SimulateResult; adds remediation, resourceExceeded, and cachedAtLedger.
  */
+export interface DecodeResult {
+  success: boolean;
+  type: XdrType;
+  decoded?: unknown;
+  error?: string;
+}
+
+export interface SimulationCost {
+  cpuInsns: string;
+  memBytes: string;
+  ttlExtension?: TtlExtensionRecommendation;
+}
+
 export interface SimulationEnvelope {
   success: boolean;
   simulatedAt?: string;
@@ -228,6 +310,8 @@ export interface SimulationEnvelope {
   footprint?: {
     readOnly: FootprintEntry[];
     readWrite: FootprintEntry[];
+    readOnly: unknown[];
+    readWrite: unknown[];
     breakdown?: FootprintBreakdown;
   };
   contracts?: string[];
@@ -242,6 +326,7 @@ export interface SimulationEnvelope {
     readOnly: string[];
     readWrite: string[];
   };
+  rawFootprint?: FootprintInput;
   footprintStats?: FootprintStats;
   invocation?: ContractInvocation;
   authEntries?: AuthEntry[];
@@ -251,6 +336,7 @@ export interface SimulationEnvelope {
     memBytes: string;
     ttlExtension?: TtlExtensionRecommendation;
   };
+  cost?: SimulationCost;
   resourceFee?: string;
   error?: string;
   code?: ErrorCode;
@@ -270,4 +356,21 @@ export interface SimulationEnvelope {
   resourceExceeded?: boolean;
   /** Ledger at which the result was cached. */
   cachedAtLedger?: number;
+}
+
+export interface BatchSimulationItem extends SimulationEnvelope {
+  index: number;
+}
+
+export interface BatchSimulationResponse {
+  results: BatchSimulationItem[];
+}
+
+declare global {
+  namespace Express {
+    interface Request {
+      /** Scopes granted to the authenticated API key, attached by apiKeyAuth. */
+      apiKeyScopes?: string[];
+    }
+  }
 }

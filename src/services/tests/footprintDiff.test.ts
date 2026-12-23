@@ -9,6 +9,7 @@ import {
   footprintDiff,
   formatDiffAsMarkdown,
   type FootprintInput,
+  type FootprintDiffResult,
 } from "../footprintDiff";
 
 describe("footprintDiff", () => {
@@ -101,21 +102,94 @@ describe("footprintDiff", () => {
   });
 });
 
+describe("footprintDiff base64 canonicalization and deduplication (#266)", () => {
+  // Two base64 strings that decode to identical bytes but differ in padding.
+  // "AAAAAAAAAAA=" and "AAAAAAAAAAA" differ only in the trailing "=".
+  const keyA = "AAAAAAAAAAA=";
+  const keyANopad = "AAAAAAAAAAA"; // same bytes, missing padding
+
+  const keyB = "AAAAAAAAAAB=";
+  const keyBNopad = "AAAAAAAAAAB";
+
+  it("treats padded and unpadded variants of the same key as equal", () => {
+    const before: FootprintInput = { readOnly: [keyA], readWrite: [] };
+    const after: FootprintInput = { readOnly: [keyANopad], readWrite: [] };
+    const result = footprintDiff(before, after);
+    expect(result.added.readOnly).toEqual([]);
+    expect(result.removed.readOnly).toEqual([]);
+    expect(result.unchanged.readOnly).toHaveLength(1);
+  });
+
+  it("deduplicates duplicate keys within the input arrays", () => {
+    const before: FootprintInput = {
+      readOnly: [keyA, keyA, keyB],
+      readWrite: [],
+    };
+    const after: FootprintInput = {
+      readOnly: [keyA, keyB, keyB],
+      readWrite: [],
+    };
+    const result = footprintDiff(before, after);
+    // Both sides deduplicate to [keyA, keyB] — no changes.
+    expect(result.added.readOnly).toEqual([]);
+    expect(result.removed.readOnly).toEqual([]);
+    expect(result.unchanged.readOnly).toHaveLength(2);
+  });
+
+  it("surfaces a key moving from readOnly to readWrite in the modified field", () => {
+    const before: FootprintInput = { readOnly: [keyA], readWrite: [] };
+    const after: FootprintInput = { readOnly: [], readWrite: [keyA] };
+    const result = footprintDiff(before, after);
+    expect(result.modified).toEqual([
+      { xdr: keyA, from: "readOnly", to: "readWrite" },
+    ]);
+    // Should not appear in added or removed.
+    expect(result.added.readWrite).toEqual([]);
+    expect(result.removed.readOnly).toEqual([]);
+  });
+
+  it("surfaces a key moving from readWrite to readOnly in the modified field", () => {
+    const before: FootprintInput = { readOnly: [], readWrite: [keyB] };
+    const after: FootprintInput = { readOnly: [keyB], readWrite: [] };
+    const result = footprintDiff(before, after);
+    expect(result.modified).toEqual([
+      { xdr: keyB, from: "readWrite", to: "readOnly" },
+    ]);
+    expect(result.added.readOnly).toEqual([]);
+    expect(result.removed.readWrite).toEqual([]);
+  });
+
+  it("produces empty modified for unrelated additions and removals", () => {
+    const before: FootprintInput = { readOnly: [keyA], readWrite: [] };
+    const after: FootprintInput = { readOnly: [keyB], readWrite: [] };
+    const result = footprintDiff(before, after);
+    expect(result.modified).toEqual([]);
+    expect(result.added.readOnly).toEqual([keyB]);
+    expect(result.removed.readOnly).toEqual([keyA]);
+  });
+
+  it("treats padded/unpadded variants as a transition when one side uses each form", () => {
+    const before: FootprintInput = { readOnly: [keyANopad], readWrite: [] };
+    const after: FootprintInput = { readOnly: [], readWrite: [keyA] };
+    const result = footprintDiff(before, after);
+    // The canonical key is the same; this must be a transition, not add+remove.
+    expect(result.modified).toHaveLength(1);
+    expect(result.modified[0].from).toBe("readOnly");
+    expect(result.modified[0].to).toBe("readWrite");
+    expect(result.added.readWrite).toEqual([]);
+    expect(result.removed.readOnly).toEqual([]);
+  });
+});
+
 describe("formatDiffAsMarkdown", () => {
   const contract = contractDataKey(1).toXDR("base64");
   const otherContract = contractDataKey(2).toXDR("base64");
   const account = sacFootprint(StellarSdk.Asset.native())
     .build()
-    .resources()
-    .footprint()
-    .readWrite()[1]
-    .toXDR("base64");
+    .resources.footprint.readWrite[1].toXDR("base64");
   const trustline = sacFootprint(new StellarSdk.Asset("USDC", TEST_ACCOUNT))
     .build()
-    .resources()
-    .footprint()
-    .readWrite()[1]
-    .toXDR("base64");
+    .resources.footprint.readWrite[1].toXDR("base64");
 
   it("renders additions and removals with contract and account identifiers", () => {
     const diff = footprintDiff(

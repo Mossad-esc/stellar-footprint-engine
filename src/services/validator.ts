@@ -8,11 +8,22 @@ const PASSPHRASES: Record<Network, string> = {
   futurenet: StellarSdk.Networks.FUTURENET,
 };
 
+// Strict base64: length must be a multiple of 4, padding only at the end (0-2 chars),
+// and a length with remainder 1 is never valid base64.
+const BASE64_RE =
+  /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+
 export interface XdrValidationResult {
   valid: boolean;
   errors: string[];
   warnings: string[];
 }
+
+const SOROBAN_OPERATION_TYPES = new Set([
+  "invokeHostFunction",
+  "extendFootprintTtl",
+  "restoreFootprint",
+]);
 
 /**
  * Validate XDR transaction for Soroban invokeHostFunction operation and network match.
@@ -27,16 +38,16 @@ export function validateXdr(
   const errors: string[] = [];
   const warnings: string[] = [];
 
-  // 1. Validate base64 format
-  const BASE64_RE = /^[A-Za-z0-9+/]+=*$/;
+  // 1. Validate strict base64 format
   if (!BASE64_RE.test(xdr)) {
     errors.push("Invalid XDR: must be valid base64");
     return { valid: false, errors, warnings };
   }
 
-  // 2. Validate size (optional but good practice)
+  // 2. Validate decoded byte length (not base64 character length)
   const MAX_XDR_BYTES = 100 * 1024; // 100KB
-  if (xdr.length > MAX_XDR_BYTES) {
+  const decodedBytes = Buffer.from(xdr, "base64").length;
+  if (decodedBytes > MAX_XDR_BYTES) {
     errors.push("XDR too large: maximum 100kb");
     return { valid: false, errors, warnings };
   }
@@ -68,26 +79,23 @@ export function validateXdr(
     return { valid: false, errors, warnings };
   }
 
-  // 6. Check for at least one invokeHostFunction operation (Soroban operation)
-  const hasInvokeHostFunction = ops.some(
-    (op) => op.type === "invokeHostFunction",
+  // 6. Classify operations
+  const sorobanOps = ops.filter((op) => SOROBAN_OPERATION_TYPES.has(op.type));
+
+  // 7. If any Soroban operations are present, enforce single-op Soroban rule
+  if (sorobanOps.length > 0) {
+    if (ops.length !== 1) {
+      errors.push(
+        "Soroban transactions must contain exactly one operation",
+      );
+      return { valid: false, errors, warnings };
+    }
+    return { valid: true, errors: [], warnings };
+  }
+
+  // 8. No Soroban operations at all
+  errors.push(
+    "Transaction must contain at least one Soroban operation (invokeHostFunction, extendFootprintTtl, or restoreFootprint)",
   );
-
-  if (!hasInvokeHostFunction) {
-    errors.push(
-      "Transaction must contain at least one Soroban invokeHostFunction operation",
-    );
-    return { valid: false, errors, warnings };
-  }
-
-  // 7. Optional warnings: if there are operations other than invokeHostFunction, we can warn
-  const nonSorobanOps = ops.filter((op) => op.type !== "invokeHostFunction");
-  if (nonSorobanOps.length > 0) {
-    warnings.push(
-      `Transaction contains ${nonSorobanOps.length} non-Soroban operation(s); only invokeHostFunction operations are processed`,
-    );
-  }
-
-  // If we reach here, the XDR is valid
-  return { valid: true, errors: [], warnings };
+  return { valid: false, errors, warnings };
 }
