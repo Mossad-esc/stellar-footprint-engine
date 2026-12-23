@@ -25,30 +25,29 @@ Thumbs.db
 .cursor/
 .code/
 
-# Test artifacts
-apps/contracts/*/test_snapshots/
+# Test snapshots (never commit these)
+test_snapshots/
+**/test_snapshots/
+test-snapshots/
+**/test-snapshots/
+snapshots/
+**/snapshots/
 **/__snapshots__/
+**/*.snap
 *.snap
+*.snap.new
 proptest-regressions/
-**/__snapshots__/
-*.snap
-
-# Jest snapshots
-__snapshots__/
-*.snap
+.vitest-cache/
 
 # JS / Node
 node_modules/
 coverage/
+.nyc_output/
 dist/
 build/
 .next/
 .cache/
 *.tsbuildinfo
-
-# Test snapshots
-src/**/*.snap
-**/*.snap
 
 package-lock.json
 

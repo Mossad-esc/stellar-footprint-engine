@@ -22,6 +22,7 @@ export interface CacheService {
   get<T>(key: string): Promise<T | null>;
   set<T>(key: string, value: T, ttlMs: number): Promise<void>;
   delete(key: string): Promise<void>;
+  deleteContract(contractId: string): Promise<void>;
   flush(): Promise<void>;
   /** Which backend is currently active */
   readonly backend: "redis" | "memory";
@@ -180,6 +181,14 @@ class AsyncLruMemoryCache implements CacheService {
     this.store.delete(key);
   }
 
+  async deleteContract(contractId: string): Promise<void> {
+    for (const key of this.store.keys()) {
+      if (key.includes(contractId)) {
+        this.store.delete(key);
+      }
+    }
+  }
+
   async flush(): Promise<void> {
     this.store.clear();
   }
@@ -236,6 +245,20 @@ class RedisCache implements CacheService {
 
   async delete(key: string): Promise<void> {
     await this.client.del(key);
+  }
+
+  async deleteContract(contractId: string): Promise<void> {
+    const stream = this.client.scanStream({
+      match: `*${contractId}*`,
+      count: 100,
+    });
+    const keysToDelete: string[] = [];
+    for await (const keys of stream) {
+      keysToDelete.push(...keys);
+    }
+    if (keysToDelete.length > 0) {
+      await this.client.del(...keysToDelete);
+    }
   }
 
   async flush(): Promise<void> {

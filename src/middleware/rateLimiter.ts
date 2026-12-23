@@ -63,3 +63,21 @@ export const feeRateLimiter = rateLimit({
     });
   },
 });
+
+export const rpcRateLimiter = rateLimit({
+  windowMs: RATE_LIMIT_WINDOW_MS,
+  max: RATE_LIMIT_MAX,
+  standardHeaders: true,
+  legacyHeaders: true,
+  handler: (req, res) => {
+    const retryAfter = Math.ceil(RATE_LIMIT_WINDOW_MS / 1000);
+    res.setHeader("Retry-After", retryAfter);
+    res.status(429).json({
+      success: false,
+      error: "Too Many Requests",
+      code: ErrorCode.RATE_LIMIT_EXCEEDED,
+      message: `Rate limit exceeded. Try again in ${retryAfter} seconds.`,
+      retryAfter,
+    });
+  },
+});

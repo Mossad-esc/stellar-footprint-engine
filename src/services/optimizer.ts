@@ -1,4 +1,7 @@
 import type { FootprintEntry } from "./footprintParser";
+import { type OptimizationStats } from "../types";
+
+export type { OptimizationStats } from "../types";
 
 /**
  * Result of footprint optimization
@@ -11,11 +14,7 @@ export interface OptimizationResult {
     readOnly: FootprintEntry[];
     readWrite: FootprintEntry[];
   };
-  stats: {
-    originalReadOnlyCount: number;
-    optimizedReadOnlyCount: number;
-    removedCount: number;
-  };
+  stats: OptimizationStats;
 }
 
 /**

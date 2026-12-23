@@ -1,35 +1,12 @@
 import * as StellarSdk from "@stellar/stellar-sdk";
 
+import {
+  type FootprintDiffResult,
+  type FootprintInput,
+} from "../types";
 import { parseFootprintEntries } from "./footprintParser";
 
-/**
- * A footprint input for comparison
- */
-export interface FootprintInput {
-  readOnly: string[];
-  readWrite: string[];
-}
-
-/**
- * Result of comparing two footprints
- */
-export interface FootprintDiffResult {
-  /** Entries added in the 'after' footprint */
-  added: {
-    readOnly: string[];
-    readWrite: string[];
-  };
-  /** Entries removed in the 'after' footprint (present in 'before' but not in 'after') */
-  removed: {
-    readOnly: string[];
-    readWrite: string[];
-  };
-  /** Entries unchanged between before and after */
-  unchanged: {
-    readOnly: string[];
-    readWrite: string[];
-  };
-}
+export type { FootprintDiffResult, FootprintInput } from "../types";
 
 /**
  * Compare two footprint objects and return added, removed, and unchanged ledger keys.

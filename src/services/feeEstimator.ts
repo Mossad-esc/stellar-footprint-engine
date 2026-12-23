@@ -1,9 +1,15 @@
 import * as StellarSdk from "@stellar/stellar-sdk";
 
+import {
+  type FeeEstimate,
+  type FeeOperationType,
+} from "../types";
 import { calculateFootprintStats } from "./footprintExtractor";
 import { getRestorePreamble } from "./restorer";
 import { getRpcServer, Network, getNetworkConfig } from "../config/stellar";
 import { sanitizeRpcError } from "../utils/rpcErrorSanitizer";
+
+export type { FeeEstimate, FeeOperationType } from "../types";
 
 // Stellar fee constants (CAP-0046)
 // 1 XLM = 10_000_000 stroops
@@ -20,27 +26,11 @@ const DEFAULT_METADATA_FEE_RATE = 100n; // stroops per byte of metadata
 // Typical overhead bytes for a Soroban transaction (approximate)
 const TYPICAL_TX_OVERHEAD_BYTES = 300n;
 
-export type FeeOperationType = "invoke" | "restore" | "extend";
-
 export interface FeeEstimateOptions {
   operationType?: FeeOperationType;
   xdr?: string;
   extendTo?: number;
   footprint?: { readOnly: string[]; readWrite: string[] };
-}
-
-export interface FeeEstimate {
-  baseFee: string;
-  resourceFee: string;
-  totalFee: string;
-  feeInXLM: string;
-  operationType?: FeeOperationType;
-  breakdown?: {
-    baseFee: string;
-    writeFee: string;
-    refundableFee: string;
-    otherResourceFee: string;
-  };
 }
 
 export interface DetailedFeeBreakdown {

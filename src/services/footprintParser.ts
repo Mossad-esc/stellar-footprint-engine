@@ -1,6 +1,11 @@
 import * as StellarSdk from "@stellar/stellar-sdk";
 
+import {
+  type FootprintEntry,
+} from "../types";
 import { ContractInvocation } from "../types";
+
+export type { FootprintEntry } from "../types";
 
 /**
  * Types of ledger keys that can appear in a footprint
@@ -11,14 +16,6 @@ export type LedgerKeyType =
   | "Account"
   | "TrustLine"
   | "Unknown";
-
-export interface FootprintEntry {
-  /** Raw base64 is retained even if the SDK cannot decode a future key. */
-  xdr: string;
-  type: LedgerKeyType;
-  contractId?: string;
-  ttlInfo?: TtlInfo;
-}
 
 function classifyEntryType(key: StellarSdk.xdr.LedgerKey): LedgerKeyType {
   switch (key.type) {

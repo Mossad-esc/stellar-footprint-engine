@@ -1,13 +1,11 @@
 import * as StellarSdk from "@stellar/stellar-sdk";
 
-export type XdrType = "transaction" | "operation" | "ledger_key" | "auth_entry";
+import {
+  type DecodeResult,
+  type XdrType,
+} from "../types";
 
-export interface DecodeResult {
-  success: boolean;
-  type: XdrType;
-  decoded?: unknown;
-  error?: string;
-}
+export type { DecodeResult, XdrType } from "../types";
 
 function normalizeXdrValue(value: unknown): unknown {
   if (value === null || value === undefined) {
