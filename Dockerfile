@@ -1,5 +1,5 @@
 # Stage 1: Builder (Node.js + pnpm compiling TypeScript)
-FROM node:22-alpine AS builder
+FROM node:26-alpine AS builder
 
 WORKDIR /app
 
@@ -24,7 +24,7 @@ FROM builder AS dev
 CMD ["pnpm", "run", "dev"]
 
 # Stage 2: Production Dependencies
-FROM node:22-bookworm-slim AS prod-deps
+FROM node:26-bookworm-slim AS prod-deps
 
 WORKDIR /app
 
