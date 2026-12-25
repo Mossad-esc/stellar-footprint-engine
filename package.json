@@ -54,7 +54,7 @@
     "@opentelemetry/auto-instrumentations-node": "^0.52.0",
     "@opentelemetry/exporter-trace-otlp-http": "^0.54.0",
     "@opentelemetry/sdk-node": "^0.54.0",
-    "@stellar/stellar-sdk": "^17.4.0",
+    "@stellar/stellar-sdk": "^17.5.0",
     "commander": "^12.1.0",
     "compression": "^1.8.2",
     "cors": "^2.8.5",
