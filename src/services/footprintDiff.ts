@@ -7,7 +7,10 @@ export type { FootprintDiffResult, FootprintInput } from "../types";
 
 /** Canonical base64: normalise whitespace and trailing `=` padding. */
 function canonicalBase64(xdr: string): string {
-  const stripped = xdr.trim().replace(/=+$/, "");
+  let stripped = xdr.trim();
+  while (stripped.endsWith("=")) {
+    stripped = stripped.slice(0, -1);
+  }
   const pad = (4 - (stripped.length % 4)) % 4;
   return stripped + "=".repeat(pad);
 }

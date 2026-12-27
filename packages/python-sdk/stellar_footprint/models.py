@@ -9,10 +9,9 @@ than raw dictionaries.
 from __future__ import annotations
 
 from enum import Enum
-from typing import Any, Dict, List, Literal, Optional, Union
+from typing import Any, Literal, Union
 
 from pydantic import BaseModel, Field
-
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Enumerations
@@ -58,16 +57,16 @@ class AssetInfo(BaseModel):
     """Stellar classic asset information surfaced for SAC contracts."""
 
     code: str
-    issuer: Optional[str] = None
+    issuer: str | None = None
 
 
 class TtlInfo(BaseModel):
     """Time-to-live information for a ledger entry."""
 
-    live_until_ledger: Optional[int] = Field(None, alias="liveUntilLedger")
-    expires_in_ledgers: Optional[int] = Field(None, alias="expiresInLedgers")
-    requires_extension: Optional[bool] = Field(None, alias="requiresExtension")
-    requires_restore: Optional[bool] = Field(None, alias="requiresRestore")
+    live_until_ledger: int | None = Field(None, alias="liveUntilLedger")
+    expires_in_ledgers: int | None = Field(None, alias="expiresInLedgers")
+    requires_extension: bool | None = Field(None, alias="requiresExtension")
+    requires_restore: bool | None = Field(None, alias="requiresRestore")
 
     model_config = {"populate_by_name": True}
 
@@ -76,7 +75,7 @@ class TtlExtensionRecommendation(BaseModel):
     """Suggested TTL extension for entries approaching expiry."""
 
     extend_to: int = Field(..., alias="extendTo")
-    entries: List[str]
+    entries: list[str]
     restore_first: bool = Field(..., alias="restoreFirst")
 
     model_config = {"populate_by_name": True}
@@ -85,17 +84,17 @@ class TtlExtensionRecommendation(BaseModel):
 class StorageStats(BaseModel):
     count: int
     estimated_size_bytes: int = Field(..., alias="estimatedSizeBytes")
-    read_only: List[str] = Field(..., alias="readOnly")
-    read_write: List[str] = Field(..., alias="readWrite")
+    read_only: list[str] = Field(..., alias="readOnly")
+    read_write: list[str] = Field(..., alias="readWrite")
 
     model_config = {"populate_by_name": True}
 
 
 class FootprintBreakdown(BaseModel):
-    contract_code: Optional[StorageStats] = Field(None, alias="contractCode")
-    contract_instance: Optional[StorageStats] = Field(None, alias="contractInstance")
-    persistent_data: Optional[StorageStats] = Field(None, alias="persistentData")
-    temporary_data: Optional[StorageStats] = Field(None, alias="temporaryData")
+    contract_code: StorageStats | None = Field(None, alias="contractCode")
+    contract_instance: StorageStats | None = Field(None, alias="contractInstance")
+    persistent_data: StorageStats | None = Field(None, alias="persistentData")
+    temporary_data: StorageStats | None = Field(None, alias="temporaryData")
 
     model_config = {"populate_by_name": True}
 
@@ -108,8 +107,8 @@ class FootprintStats(BaseModel):
     read_write_size_bytes: int = Field(..., alias="readWriteSizeBytes")
     estimated_size_bytes: int = Field(..., alias="estimatedSizeBytes")
     is_sac: bool = Field(..., alias="isSAC")
-    asset_info: Optional[AssetInfo] = Field(None, alias="assetInfo")
-    breakdown: Optional[FootprintBreakdown] = None
+    asset_info: AssetInfo | None = Field(None, alias="assetInfo")
+    breakdown: FootprintBreakdown | None = None
 
     model_config = {"populate_by_name": True}
 
@@ -118,15 +117,15 @@ class FootprintEntry(BaseModel):
     """A single ledger key in a transaction footprint."""
 
     xdr: str
-    type: Optional[str] = None
-    contract_id: Optional[str] = Field(None, alias="contractId")
-    account_id: Optional[str] = Field(None, alias="accountId")
-    durability: Optional[str] = None
-    storage_type: Optional[str] = Field(None, alias="storageType")
-    key_hash: Optional[str] = Field(None, alias="keyHash")
-    is_sac: Optional[bool] = Field(None, alias="isSAC")
-    asset_info: Optional[AssetInfo] = Field(None, alias="assetInfo")
-    ttl_info: Optional[TtlInfo] = Field(None, alias="ttlInfo")
+    type: str | None = None
+    contract_id: str | None = Field(None, alias="contractId")
+    account_id: str | None = Field(None, alias="accountId")
+    durability: str | None = None
+    storage_type: str | None = Field(None, alias="storageType")
+    key_hash: str | None = Field(None, alias="keyHash")
+    is_sac: bool | None = Field(None, alias="isSAC")
+    asset_info: AssetInfo | None = Field(None, alias="assetInfo")
+    ttl_info: TtlInfo | None = Field(None, alias="ttlInfo")
 
     model_config = {"populate_by_name": True}
 
@@ -134,16 +133,16 @@ class FootprintEntry(BaseModel):
 class FootprintInput(BaseModel):
     """Raw footprint ledger key arrays."""
 
-    read_only: List[str] = Field(default_factory=list, alias="readOnly")
-    read_write: List[str] = Field(default_factory=list, alias="readWrite")
+    read_only: list[str] = Field(default_factory=list, alias="readOnly")
+    read_write: list[str] = Field(default_factory=list, alias="readWrite")
 
     model_config = {"populate_by_name": True}
 
 
 class Footprint(BaseModel):
-    read_only: List[FootprintEntry] = Field(default_factory=list, alias="readOnly")
-    read_write: List[FootprintEntry] = Field(default_factory=list, alias="readWrite")
-    breakdown: Optional[FootprintBreakdown] = None
+    read_only: list[FootprintEntry] = Field(default_factory=list, alias="readOnly")
+    read_write: list[FootprintEntry] = Field(default_factory=list, alias="readWrite")
+    breakdown: FootprintBreakdown | None = None
 
     model_config = {"populate_by_name": True}
 
@@ -157,11 +156,11 @@ class InterfaceEstimation(BaseModel):
 
 class ContractInvocation(BaseModel):
     contract_id: str = Field(..., alias="contractId")
-    is_contract_creation: Optional[bool] = Field(None, alias="isContractCreation")
+    is_contract_creation: bool | None = Field(None, alias="isContractCreation")
     function_name: str = Field(..., alias="functionName")
-    args: List[str]
-    arg_types: Optional[List[str]] = Field(None, alias="argTypes")
-    interface_estimation: Optional[InterfaceEstimation] = Field(
+    args: list[str]
+    arg_types: list[str] | None = Field(None, alias="argTypes")
+    interface_estimation: InterfaceEstimation | None = Field(
         None, alias="interfaceEstimation"
     )
 
@@ -172,9 +171,9 @@ class AuthorizationInvocation(BaseModel):
     """Recursive Soroban authorization invocation tree."""
 
     type: str
-    invocation: Optional[ContractInvocation] = None
+    invocation: ContractInvocation | None = None
     authorization_level: str = Field(..., alias="authorizationLevel")
-    sub_invocations: List[AuthorizationInvocation] = Field(
+    sub_invocations: list[AuthorizationInvocation] = Field(
         default_factory=list, alias="subInvocations"
     )
 
@@ -185,9 +184,9 @@ class AuthEntry(BaseModel):
     contract_id: str = Field(..., alias="contractId")
     function_name: str = Field(..., alias="functionName")
     xdr: str
-    authorizer: Optional[str] = None
-    credentials_type: Optional[str] = Field(None, alias="credentialsType")
-    invocation_tree: Optional[AuthorizationInvocation] = Field(
+    authorizer: str | None = None
+    credentials_type: str | None = Field(None, alias="credentialsType")
+    invocation_tree: AuthorizationInvocation | None = Field(
         None, alias="invocationTree"
     )
 
@@ -198,7 +197,7 @@ class SignerWeight(BaseModel):
     """Signer public key and weight from an account entry."""
 
     public_key: str = Field(..., alias="publicKey")
-    weight: Optional[int] = None
+    weight: int | None = None
 
     model_config = {"populate_by_name": True}
 
@@ -209,10 +208,10 @@ class SignerThresholdReport(BaseModel):
     invocation_xdr: str = Field(..., alias="invocationXdr")
     account_id: str = Field(..., alias="accountId")
     authorization_level: str = Field(..., alias="authorizationLevel")
-    signers: List[SignerWeight] = Field(default_factory=list)
-    threshold_required: Optional[int] = Field(None, alias="thresholdRequired")
-    total_weight: Optional[int] = Field(None, alias="totalWeight")
-    is_sufficient: Optional[bool] = Field(None, alias="isSufficient")
+    signers: list[SignerWeight] = Field(default_factory=list)
+    threshold_required: int | None = Field(None, alias="thresholdRequired")
+    total_weight: int | None = Field(None, alias="totalWeight")
+    is_sufficient: bool | None = Field(None, alias="isSufficient")
 
     model_config = {"populate_by_name": True}
 
@@ -220,7 +219,7 @@ class SignerThresholdReport(BaseModel):
 class ContractEvent(BaseModel):
     type: str
     contract_id: str = Field(..., alias="contractId")
-    topics: List[str]
+    topics: list[str]
     data: str
 
     model_config = {"populate_by_name": True}
@@ -229,7 +228,7 @@ class ContractEvent(BaseModel):
 class SimulationCost(BaseModel):
     cpu_insns: str = Field(..., alias="cpuInsns")
     mem_bytes: str = Field(..., alias="memBytes")
-    ttl_extension: Optional[TtlExtensionRecommendation] = Field(None, alias="ttlExtension")
+    ttl_extension: TtlExtensionRecommendation | None = Field(None, alias="ttlExtension")
 
     model_config = {"populate_by_name": True}
 
@@ -237,7 +236,7 @@ class SimulationCost(BaseModel):
 class SacContract(BaseModel):
     contract_id: str = Field(..., alias="contractId")
     is_sac: bool = Field(True, alias="isSAC")
-    asset_info: Optional[AssetInfo] = Field(None, alias="assetInfo")
+    asset_info: AssetInfo | None = Field(None, alias="assetInfo")
 
     model_config = {"populate_by_name": True}
 
@@ -256,41 +255,41 @@ class SimulationResult(BaseModel):
     """
 
     success: bool
-    simulated_at: Optional[str] = Field(None, alias="simulatedAt")
-    upgraded_from_v0: Optional[bool] = Field(None, alias="upgradedFromV0")
-    footprint: Optional[Footprint] = None
-    contracts: Optional[List[str]] = None
-    contract_type: Optional[ContractType] = Field(None, alias="contractType")
-    is_sac: Optional[bool] = Field(None, alias="isSAC")
-    asset_info: Optional[AssetInfo] = Field(None, alias="assetInfo")
-    sac_contracts: Optional[List[SacContract]] = Field(None, alias="sacContracts")
-    ttl: Optional[Dict[str, TtlInfo]] = None
-    ttl_warnings: Optional[List[str]] = Field(None, alias="ttlWarnings")
-    optimized: Optional[bool] = None
-    raw_footprint: Optional[FootprintInput] = Field(None, alias="rawFootprint")
-    footprint_stats: Optional[FootprintStats] = Field(None, alias="footprintStats")
-    invocation: Optional[ContractInvocation] = None
-    auth_entries: Optional[List[AuthEntry]] = Field(None, alias="authEntries")
-    events: Optional[List[ContractEvent]] = None
-    cost: Optional[SimulationCost] = None
-    resource_fee: Optional[str] = Field(None, alias="resourceFee")
-    error: Optional[str] = None
-    code: Optional[str] = None
-    contract_id: Optional[str] = Field(None, alias="contractId")
-    required_signers: Optional[List[str]] = Field(None, alias="requiredSigners")
-    threshold: Optional[int] = None
-    signer_threshold_reports: Optional[List[SignerThresholdReport]] = Field(
+    simulated_at: str | None = Field(None, alias="simulatedAt")
+    upgraded_from_v0: bool | None = Field(None, alias="upgradedFromV0")
+    footprint: Footprint | None = None
+    contracts: list[str] | None = None
+    contract_type: ContractType | None = Field(None, alias="contractType")
+    is_sac: bool | None = Field(None, alias="isSAC")
+    asset_info: AssetInfo | None = Field(None, alias="assetInfo")
+    sac_contracts: list[SacContract] | None = Field(None, alias="sacContracts")
+    ttl: dict[str, TtlInfo] | None = None
+    ttl_warnings: list[str] | None = Field(None, alias="ttlWarnings")
+    optimized: bool | None = None
+    raw_footprint: FootprintInput | None = Field(None, alias="rawFootprint")
+    footprint_stats: FootprintStats | None = Field(None, alias="footprintStats")
+    invocation: ContractInvocation | None = None
+    auth_entries: list[AuthEntry] | None = Field(None, alias="authEntries")
+    events: list[ContractEvent] | None = None
+    cost: SimulationCost | None = None
+    resource_fee: str | None = Field(None, alias="resourceFee")
+    error: str | None = None
+    code: str | None = None
+    contract_id: str | None = Field(None, alias="contractId")
+    required_signers: list[str] | None = Field(None, alias="requiredSigners")
+    threshold: int | None = None
+    signer_threshold_reports: list[SignerThresholdReport] | None = Field(
         None, alias="signerThresholdReports"
     )
-    operations: Optional[List[SimulationResult]] = None
-    fee_bump: Optional[bool] = Field(None, alias="feeBump")
-    diagnostic_events: Optional[List[str]] = Field(None, alias="diagnosticEvents")
-    cache_hit: Optional[bool] = Field(None, alias="cacheHit")
-    type: Optional[str] = None
-    warnings: Optional[List[str]] = None
-    accepted: Optional[bool] = None
-    job_id: Optional[str] = Field(None, alias="jobId")
-    status: Optional[str] = None
+    operations: list[SimulationResult] | None = None
+    fee_bump: bool | None = Field(None, alias="feeBump")
+    diagnostic_events: list[str] | None = Field(None, alias="diagnosticEvents")
+    cache_hit: bool | None = Field(None, alias="cacheHit")
+    type: str | None = None
+    warnings: list[str] | None = None
+    accepted: bool | None = None
+    job_id: str | None = Field(None, alias="jobId")
+    status: str | None = None
 
     model_config = {"populate_by_name": True}
 
@@ -313,8 +312,8 @@ class FeeEstimate(BaseModel):
     resource_fee: str = Field(..., alias="resourceFee")
     total_fee: str = Field(..., alias="totalFee")
     fee_in_xlm: str = Field(..., alias="feeInXLM")
-    operation_type: Optional[str] = Field(None, alias="operationType")
-    breakdown: Optional[FeeBreakdownDetail] = None
+    operation_type: str | None = Field(None, alias="operationType")
+    breakdown: FeeBreakdownDetail | None = None
 
     model_config = {"populate_by_name": True}
 
@@ -350,8 +349,8 @@ class DecodeResult(BaseModel):
 
     success: bool
     type: XdrType
-    decoded: Optional[Any] = None
-    error: Optional[str] = None
+    decoded: Any | None = None
+    error: str | None = None
 
 
 class FootprintDiff(BaseModel):
@@ -360,9 +359,9 @@ class FootprintDiff(BaseModel):
     ``POST /api/v1/footprint/diff``.
     """
 
-    added: Optional[FootprintInput] = None
-    removed: Optional[FootprintInput] = None
-    unchanged: Optional[FootprintInput] = None
+    added: FootprintInput | None = None
+    removed: FootprintInput | None = None
+    unchanged: FootprintInput | None = None
 
 
 class SimulationJob(BaseModel):
@@ -373,12 +372,12 @@ class SimulationJob(BaseModel):
     status: str
     delivery_status: str = Field(..., alias="deliveryStatus")
     created_at: str = Field(..., alias="createdAt")
-    completed_at: Optional[str] = Field(None, alias="completedAt")
+    completed_at: str | None = Field(None, alias="completedAt")
     attempts: int
     max_retries: int = Field(..., alias="maxRetries")
-    error_message: Optional[str] = Field(None, alias="errorMessage")
-    next_retry_at: Optional[str] = Field(None, alias="nextRetryAt")
-    result: Optional[SimulationResult] = None
+    error_message: str | None = Field(None, alias="errorMessage")
+    next_retry_at: str | None = Field(None, alias="nextRetryAt")
+    result: SimulationResult | None = None
 
     model_config = {"populate_by_name": True}
 
@@ -417,8 +416,8 @@ class RpcEndpointStatus(BaseModel):
     url: str
     requests: int
     errors: int
-    total_latency_ms: Optional[int] = Field(None, alias="totalLatencyMs")
-    avg_latency_ms: Optional[float] = Field(None, alias="avgLatencyMs")
+    total_latency_ms: int | None = Field(None, alias="totalLatencyMs")
+    avg_latency_ms: float | None = Field(None, alias="avgLatencyMs")
     circuit_status: str = Field(..., alias="circuitStatus")
 
     model_config = {"populate_by_name": True}
@@ -431,8 +430,8 @@ class ServiceResponse(BaseModel):
     """
 
     success: bool
-    data: Optional[Any] = None
-    error: Optional[str] = None
+    data: Any | None = None
+    error: str | None = None
 
 
 class HealthStatus(BaseModel):
@@ -441,8 +440,8 @@ class HealthStatus(BaseModel):
     model_config = {"extra": "allow"}
 
     status: str
-    uptime: Optional[float] = None
-    timestamp: Optional[str] = None
+    uptime: float | None = None
+    timestamp: str | None = None
 
 
 class ReadinessStatus(BaseModel):
@@ -451,8 +450,8 @@ class ReadinessStatus(BaseModel):
     model_config = {"extra": "allow"}
 
     status: str
-    checks: Dict[str, Any] = Field(default_factory=dict)
-    timestamp: Optional[str] = None
+    checks: dict[str, Any] = Field(default_factory=dict)
+    timestamp: str | None = None
 
 
 class BatchStreamProgressData(BaseModel):
@@ -472,8 +471,8 @@ class BatchStreamResultData(BaseModel):
 
     index: int
     success: bool
-    result: Optional[SimulationResult] = None
-    error: Optional[str] = None
+    result: SimulationResult | None = None
+    error: str | None = None
 
 
 class BatchStreamCompleteData(BaseModel):
@@ -482,8 +481,8 @@ class BatchStreamCompleteData(BaseModel):
     model_config = {"extra": "allow"}
 
     total: int
-    succeeded: Optional[int] = None
-    failed: Optional[int] = None
+    succeeded: int | None = None
+    failed: int | None = None
 
 
 class BatchStreamProgressEvent(BaseModel):
@@ -519,39 +518,39 @@ SimulationResult.model_rebuild()
 
 # Re-export for convenience
 __all__ = [
-    "Network",
-    "StorageCategory",
-    "ContractType",
-    "XdrType",
     "AssetInfo",
-    "TtlInfo",
-    "TtlExtensionRecommendation",
-    "StorageStats",
-    "FootprintBreakdown",
-    "FootprintStats",
-    "FootprintEntry",
-    "FootprintInput",
-    "Footprint",
-    "InterfaceEstimation",
-    "ContractInvocation",
-    "AuthorizationInvocation",
     "AuthEntry",
-    "SignerWeight",
-    "SignerThresholdReport",
-    "ContractEvent",
-    "SimulationCost",
-    "SacContract",
-    "SimulationResult",
-    "FeeBreakdownDetail",
-    "FeeEstimate",
-    "CostBreakdownDetail",
-    "DetailedFeeBreakdown",
-    "DecodeResult",
-    "FootprintDiff",
-    "SimulationJob",
-    "RetrySimulationJobResult",
+    "AuthorizationInvocation",
     "CacheInvalidationResult",
     "ContractCacheInvalidationResult",
+    "ContractEvent",
+    "ContractInvocation",
+    "ContractType",
+    "CostBreakdownDetail",
+    "DecodeResult",
+    "DetailedFeeBreakdown",
+    "FeeBreakdownDetail",
+    "FeeEstimate",
+    "Footprint",
+    "FootprintBreakdown",
+    "FootprintDiff",
+    "FootprintEntry",
+    "FootprintInput",
+    "FootprintStats",
+    "InterfaceEstimation",
+    "Network",
+    "RetrySimulationJobResult",
     "RpcEndpointStatus",
+    "SacContract",
     "ServiceResponse",
+    "SignerThresholdReport",
+    "SignerWeight",
+    "SimulationCost",
+    "SimulationJob",
+    "SimulationResult",
+    "StorageCategory",
+    "StorageStats",
+    "TtlExtensionRecommendation",
+    "TtlInfo",
+    "XdrType",
 ]

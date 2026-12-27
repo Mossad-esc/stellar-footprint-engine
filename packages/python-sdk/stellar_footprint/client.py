@@ -22,9 +22,11 @@ from __future__ import annotations
 
 import json
 import os
-from typing import Any, Dict, Iterator, List, Optional, Union, cast
+from collections.abc import Iterator
+from typing import Any, cast
 
 import httpx
+from typing_extensions import Self
 
 from ._base import build_headers, normalize_base_url
 from ._sse import SseFrameParser
@@ -43,7 +45,6 @@ from .models import (
     RpcEndpointStatus,
     SimulationJob,
     SimulationResult,
-    XdrType,
 )
 
 
@@ -75,15 +76,15 @@ class StellarFootprintClient:
 
     def __init__(
         self,
-        base_url: Optional[str] = None,
-        api_key: Optional[str] = None,
+        base_url: str | None = None,
+        api_key: str | None = None,
         network: Network = Network.TESTNET,
         timeout: float = 30.0,
         etag_cache: bool = True,
-        admin_key: Optional[str] = None,
-        bearer_token: Optional[str] = None,
-        request_id: Optional[str] = None,
-        locale: Optional[str] = None,
+        admin_key: str | None = None,
+        bearer_token: str | None = None,
+        request_id: str | None = None,
+        locale: str | None = None,
     ) -> None:
         self._base_url = normalize_base_url(base_url)
         self._api_key = api_key or os.environ.get("SFE_API_KEY")
@@ -92,7 +93,7 @@ class StellarFootprintClient:
         self._request_id = request_id
         self._locale = locale
         self.network = network
-        self._etag_cache: Optional[Dict[str, Dict[str, Any]]] = (
+        self._etag_cache: dict[str, dict[str, Any]] | None = (
             {} if etag_cache else None
         )
         self._client = httpx.Client(
@@ -105,10 +106,10 @@ class StellarFootprintClient:
     # Context manager
     # ──────────────────────────────────────────────────────────────────────────
 
-    def __enter__(self) -> "StellarFootprintClient":
+    def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, *_: Any) -> None:
+    def __exit__(self, *_: object) -> None:
         self.close()
 
     def close(self) -> None:
@@ -122,11 +123,11 @@ class StellarFootprintClient:
     def simulate(
         self,
         xdr: str,
-        network: Optional[Network] = None,
-        webhook_url: Optional[str] = None,
-        ledger_sequence: Optional[int] = None,
-        request_id: Optional[str] = None,
-        locale: Optional[str] = None,
+        network: Network | None = None,
+        webhook_url: str | None = None,
+        ledger_sequence: int | None = None,
+        request_id: str | None = None,
+        locale: str | None = None,
     ) -> SimulationResult:
         """
         Simulate a Soroban transaction XDR.
@@ -138,7 +139,7 @@ class StellarFootprintClient:
         webhook_url:     Optional HTTPS webhook URL for async simulation delivery.
         ledger_sequence: Optional ledger sequence override.
         """
-        payload: Dict[str, Any] = {
+        payload: dict[str, Any] = {
             "xdr": xdr,
             "network": (network or self.network).value,
         }
@@ -155,14 +156,14 @@ class StellarFootprintClient:
 
     def simulate_batch_stream(
         self,
-        xdrs: List[str],
-        network: Optional[Network] = None,
+        xdrs: list[str],
+        network: Network | None = None,
     ) -> Iterator[BatchStreamEvent]:
         """
         Stream batch simulation progress and results via Server-Sent Events
         (``GET /api/v1/simulate/batch/stream``).
         """
-        params: Dict[str, str] = {
+        params: dict[str, str] = {
             "xdrs": json.dumps(xdrs),
             "network": (network or self.network).value,
         }
@@ -187,12 +188,12 @@ class StellarFootprintClient:
 
     def estimate_fee(
         self,
-        cpu_insns: Optional[str] = None,
-        mem_bytes: Optional[str] = None,
-        network: Optional[Network] = None,
-        operation_type: Optional[str] = None,
-        request_id: Optional[str] = None,
-        locale: Optional[str] = None,
+        cpu_insns: str | None = None,
+        mem_bytes: str | None = None,
+        network: Network | None = None,
+        operation_type: str | None = None,
+        request_id: str | None = None,
+        locale: str | None = None,
     ) -> FeeEstimate:
         """
         Request a fee estimate from the service.
@@ -209,7 +210,7 @@ class StellarFootprintClient:
         extend_to:       Target ledger sequence for ``"extend"`` estimates.
         idempotency_key: Optional ``Idempotency-Key`` header value.
         """
-        payload: Dict[str, Any] = {
+        payload: dict[str, Any] = {
             "cpuInsns": cpu_insns,
             "memBytes": mem_bytes,
             "network": (network or self.network).value,
@@ -227,9 +228,9 @@ class StellarFootprintClient:
         self,
         cpu_insns: str,
         mem_bytes: str,
-        network: Optional[Network] = None,
-        request_id: Optional[str] = None,
-        locale: Optional[str] = None,
+        network: Network | None = None,
+        request_id: str | None = None,
+        locale: str | None = None,
     ) -> FeeEstimate:
         """
         Fetch the detailed fee/cost breakdown via the GET endpoint.
@@ -251,9 +252,9 @@ class StellarFootprintClient:
         self,
         xdr: str,
         xdr_type: str = "transaction",
-        request_id: Optional[str] = None,
-        locale: Optional[str] = None,
-    ) -> Dict[str, Any]:
+        request_id: str | None = None,
+        locale: str | None = None,
+    ) -> dict[str, Any]:
         """
         Decode an XDR string to a typed :class:`~stellar_footprint.models.DecodeResult`.
 
@@ -268,15 +269,15 @@ class StellarFootprintClient:
             params,
             headers=self._request_headers(request_id=request_id, locale=locale),
         )
-        return cast(Dict[str, Any], data)
+        return cast(dict[str, Any], data)
 
     def diff(
         self,
-        before: Union[str, FootprintInput, Dict[str, List[str]]],
-        after: Union[str, FootprintInput, Dict[str, List[str]]],
-        network: Optional[Network] = None,
-        request_id: Optional[str] = None,
-        locale: Optional[str] = None,
+        before: str | FootprintInput | dict[str, list[str]],
+        after: str | FootprintInput | dict[str, list[str]],
+        network: Network | None = None,
+        request_id: str | None = None,
+        locale: str | None = None,
     ) -> FootprintDiff:
         """
         Compare two footprints (either ``FootprintInput``/dicts or transaction XDR strings).
@@ -287,7 +288,7 @@ class StellarFootprintClient:
         after_fp = self._resolve_footprint_input(
             after, network=network, request_id=request_id, locale=locale
         )
-        payload: Dict[str, Any] = {
+        payload: dict[str, Any] = {
             "before": before_fp,
             "after": after_fp,
         }
@@ -301,8 +302,8 @@ class StellarFootprintClient:
     def get_simulation_job(
         self,
         job_id: str,
-        request_id: Optional[str] = None,
-        locale: Optional[str] = None,
+        request_id: str | None = None,
+        locale: str | None = None,
     ) -> SimulationJob:
         """Fetch the status of an async webhook simulation job."""
         data = self._get(
@@ -314,8 +315,8 @@ class StellarFootprintClient:
     def retry_simulation_job(
         self,
         job_id: str,
-        request_id: Optional[str] = None,
-        locale: Optional[str] = None,
+        request_id: str | None = None,
+        locale: str | None = None,
     ) -> RetrySimulationJobResult:
         """Manually redeliver a dead-lettered webhook simulation job."""
         data = self._post(
@@ -326,8 +327,8 @@ class StellarFootprintClient:
 
     def invalidate_cache(
         self,
-        request_id: Optional[str] = None,
-        locale: Optional[str] = None,
+        request_id: str | None = None,
+        locale: str | None = None,
     ) -> CacheInvalidationResult:
         """Flush all cache entries (admin endpoint)."""
         data = self._delete(
@@ -339,8 +340,8 @@ class StellarFootprintClient:
     def invalidate_contract_cache(
         self,
         contract_id: str,
-        request_id: Optional[str] = None,
-        locale: Optional[str] = None,
+        request_id: str | None = None,
+        locale: str | None = None,
     ) -> ContractCacheInvalidationResult:
         """Invalidate cache entries for a specific contract ID (admin endpoint)."""
         data = self._delete(
@@ -351,9 +352,9 @@ class StellarFootprintClient:
 
     def get_rpc_status(
         self,
-        request_id: Optional[str] = None,
-        locale: Optional[str] = None,
-    ) -> List[RpcEndpointStatus]:
+        request_id: str | None = None,
+        locale: str | None = None,
+    ) -> list[RpcEndpointStatus]:
         """Fetch live RPC pool statistics and circuit breaker states (admin endpoint)."""
         data = self._get(
             "/api/v1/rpc/status",
@@ -363,11 +364,11 @@ class StellarFootprintClient:
             return [RpcEndpointStatus.model_validate(item) for item in data]
         return []
 
-    def health(self) -> Dict[str, Any]:
+    def health(self) -> dict[str, Any]:
         """Return the service health status."""
         resp = self._client.get("/api/v1/health")
         resp.raise_for_status()
-        return cast(Dict[str, Any], resp.json())
+        return cast(dict[str, Any], resp.json())
 
     def health_live(self) -> HealthStatus:
         """Kubernetes liveness probe."""
@@ -379,31 +380,15 @@ class StellarFootprintClient:
         data = self._get("/api/v1/health/ready", {})
         return ReadinessStatus.model_validate(data)
 
-    def rpc_status(self) -> Dict[str, Any]:
+    def rpc_status(self) -> dict[str, Any]:
         """Get live RPC pool stats and circuit breaker state."""
         return self._get("/api/v1/rpc/status", {})
 
-    def get_simulation_job(self, job_id: str) -> Dict[str, Any]:
-        """Inspect an async webhook simulation job by ID."""
-        return self._get(f"/api/v1/simulate/jobs/{job_id}", {})
-
-    def retry_simulation_job(self, job_id: str) -> Dict[str, Any]:
-        """Manually redeliver a dead-lettered webhook simulation job."""
-        return self._post(f"/api/v1/simulate/jobs/{job_id}/retry", {})
-
-    def invalidate_cache(self) -> Dict[str, Any]:
-        """Flush all cache entries."""
-        return self._delete("/api/v1/cache")
-
-    def invalidate_contract_cache(self, contract_id: str) -> Dict[str, Any]:
-        """Invalidate cache entries for a specific contract ID."""
-        return self._delete(f"/api/v1/cache/contract/{contract_id}")
-
-    def rpc_gateway(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+    def rpc_gateway(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Send a JSON-RPC 2.0 request to the RPC gateway."""
         return self._post("/api/v1/rpc", payload)
 
-    def openapi_spec(self) -> Dict[str, Any]:
+    def openapi_spec(self) -> dict[str, Any]:
         """Fetch the raw OpenAPI specification as JSON."""
         return self._get("/api/v1/openapi.json", {})
 
@@ -413,11 +398,11 @@ class StellarFootprintClient:
 
     def _resolve_footprint_input(
         self,
-        value: Union[str, FootprintInput, Dict[str, List[str]]],
-        network: Optional[Network] = None,
-        request_id: Optional[str] = None,
-        locale: Optional[str] = None,
-    ) -> Dict[str, List[str]]:
+        value: str | FootprintInput | dict[str, list[str]],
+        network: Network | None = None,
+        request_id: str | None = None,
+        locale: str | None = None,
+    ) -> dict[str, list[str]]:
         if isinstance(value, FootprintInput):
             return {"readOnly": value.read_only, "readWrite": value.read_write}
         if isinstance(value, dict):
@@ -442,8 +427,8 @@ class StellarFootprintClient:
             sim.error or "Unable to extract footprint from transaction XDR"
         )
 
-    def _build_headers(self) -> Dict[str, str]:
-        headers: Dict[str, str] = {"Content-Type": "application/json"}
+    def _build_headers(self) -> dict[str, str]:
+        headers: dict[str, str] = {"Content-Type": "application/json"}
         if self._api_key:
             headers["x-api-key"] = self._api_key
         if self._admin_key:
@@ -457,7 +442,7 @@ class StellarFootprintClient:
             headers["accept-language"] = self._locale
         return headers
 
-    def _post(self, path: str, payload: Dict[str, Any]) -> Any:
+    def _post(self, path: str, payload: dict[str, Any]) -> Any:
         cache_key = (
             f"POST:{path}:{json.dumps(payload, sort_keys=True)}"
             if self._etag_cache is not None
@@ -477,7 +462,7 @@ class StellarFootprintClient:
         self._store_etag(cache_key, resp, result)
         return result
 
-    def _get(self, path: str, params: Dict[str, str]) -> Any:
+    def _get(self, path: str, params: dict[str, str]) -> Any:
         cache_key = (
             f"GET:{path}:{json.dumps(params, sort_keys=True)}"
             if self._etag_cache is not None
@@ -499,7 +484,7 @@ class StellarFootprintClient:
 
     def _store_etag(
         self,
-        cache_key: Optional[str],
+        cache_key: str | None,
         resp: httpx.Response,
         result: Any,
     ) -> None:
@@ -512,9 +497,9 @@ class StellarFootprintClient:
 
     def _resolve_footprint_input(
         self,
-        value: Union[FootprintInput, Dict[str, List[str]], str],
-        network: Optional[Network],
-    ) -> Dict[str, List[str]]:
+        value: FootprintInput | dict[str, list[str]] | str,
+        network: Network | None,
+    ) -> dict[str, list[str]]:
         if isinstance(value, FootprintInput):
             return value.model_dump(by_alias=True)
         if isinstance(value, dict):
@@ -537,7 +522,7 @@ class StellarFootprintClient:
     @staticmethod
     def _unwrap(
         resp: httpx.Response,
-        cached: Optional[Dict[str, Any]] = None,
+        cached: dict[str, Any] | None = None,
     ) -> Any:
         if resp.status_code == 304:
             if cached is not None:

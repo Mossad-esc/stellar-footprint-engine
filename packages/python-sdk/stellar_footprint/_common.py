@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional, Tuple
+from typing import Any
 
 import httpx
 
@@ -10,9 +10,9 @@ from .exceptions import ServiceError, StellarFootprintError
 from .models import Network
 
 
-def build_headers(api_key: Optional[str]) -> Dict[str, str]:
+def build_headers(api_key: str | None) -> dict[str, str]:
     """Build default headers without forcing Content-Type on bodyless requests."""
-    headers: Dict[str, str] = {"Accept": "application/json"}
+    headers: dict[str, str] = {"Accept": "application/json"}
     if api_key:
         headers["x-api-key"] = api_key
     return headers
@@ -21,13 +21,13 @@ def build_headers(api_key: Optional[str]) -> Dict[str, str]:
 def build_simulate_request(
     xdr: str,
     network: Network,
-    webhook_url: Optional[str] = None,
-    ledger_sequence: Optional[int] = None,
-    dry_run: Optional[bool] = None,
-    max_ledger_age: Optional[int] = None,
-) -> Tuple[Dict[str, Any], Optional[Dict[str, str]]]:
+    webhook_url: str | None = None,
+    ledger_sequence: int | None = None,
+    dry_run: bool | None = None,
+    max_ledger_age: int | None = None,
+) -> tuple[dict[str, Any], dict[str, str] | None]:
     """Build JSON body and query params for ``POST /api/v1/simulate``."""
-    payload: Dict[str, Any] = {
+    payload: dict[str, Any] = {
         "xdr": xdr,
         "network": network.value,
     }
@@ -38,14 +38,14 @@ def build_simulate_request(
     if dry_run is not None:
         payload["dryRun"] = dry_run
 
-    params: Optional[Dict[str, str]] = None
+    params: dict[str, str] | None = None
     if max_ledger_age is not None:
         params = {"maxLedgerAge": str(max_ledger_age)}
 
     return payload, params
 
 
-def _parse_retry_after(raw: Optional[str]) -> Optional[int]:
+def _parse_retry_after(raw: str | None) -> int | None:
     if raw is None:
         return None
     stripped = raw.strip()
@@ -84,8 +84,8 @@ def unwrap_response(resp: httpx.Response) -> Any:
             f"Non-JSON response ({resp.status_code}): {resp.text[:200]}"
         ) from exc
 
-    code: Optional[str] = None
-    request_id: Optional[str] = header_request_id
+    code: str | None = None
+    request_id: str | None = header_request_id
     if isinstance(body, dict):
         raw_code = body.get("code")
         if isinstance(raw_code, str):

@@ -14,19 +14,26 @@ import respx
 
 from stellar_footprint import (
     AsyncStellarFootprintClient,
-    CacheInvalidationResult,
-    ContractCacheInvalidationResult,
     FootprintInput,
     Network,
-    RetrySimulationJobResult,
-    RpcEndpointStatus,
-    SimulationJob,
 )
 from stellar_footprint.exceptions import ServiceError, StellarFootprintError
-from stellar_footprint.models import FeeEstimate, FootprintDiff, SimulationResult
-
+from stellar_footprint.models import (
+    DecodeResult,
+    DetailedFeeBreakdown,
+    FeeEstimate,
+    FootprintDiff,
+    SimulationResult,
+    XdrType,
+)
 
 BASE = "http://localhost:3000"
+
+DECODE_RESPONSE = {
+    "success": True,
+    "type": "transaction",
+    "decoded": {"fee": "100", "operations": []},
+}
 
 SIMULATE_RESPONSE = {
     "success": True,

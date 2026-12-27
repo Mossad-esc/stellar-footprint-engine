@@ -4,29 +4,26 @@ Unit tests for StellarFootprintClient (synchronous).
 All HTTP calls are intercepted with respx so no live service is required.
 """
 
-import hashlib
-import hmac
 import json
-import time
 
 import httpx
 import pytest
 import respx
 
 from stellar_footprint import (
-    CacheInvalidationResult,
-    ContractCacheInvalidationResult,
     FootprintInput,
     Network,
-    RetrySimulationJobResult,
-    RpcEndpointStatus,
-    SimulationJob,
     StellarFootprintClient,
-    verify_webhook_signature,
 )
 from stellar_footprint.exceptions import ServiceError, StellarFootprintError
-from stellar_footprint.models import FeeEstimate, FootprintDiff, SimulationResult
-
+from stellar_footprint.models import (
+    DetailedFeeBreakdown,
+    FeeEstimate,
+    Footprint,
+    FootprintDiff,
+    FootprintEntry,
+    SimulationResult,
+)
 
 BASE = "http://localhost:3000"
 
@@ -207,9 +204,11 @@ def test_simulate_raises_service_error_on_failure():
         return_value=httpx.Response(400, json={"success": False, "error": "Invalid XDR"})
     )
 
-    with StellarFootprintClient(base_url=BASE) as client:
-        with pytest.raises(ServiceError) as exc_info:
-            client.simulate(xdr="BAD")
+    with (
+        StellarFootprintClient(base_url=BASE) as client,
+        pytest.raises(ServiceError) as exc_info,
+    ):
+        client.simulate(xdr="BAD")
 
     assert "Invalid XDR" in str(exc_info.value)
 
@@ -220,9 +219,11 @@ def test_simulate_raises_on_connection_error():
         side_effect=httpx.ConnectError("connection refused")
     )
 
-    with StellarFootprintClient(base_url=BASE, retries=0) as client:
-        with pytest.raises(StellarFootprintError):
-            client.simulate(xdr="AAABBB")
+    with (
+        StellarFootprintClient(base_url=BASE, retries=0) as client,
+        pytest.raises(StellarFootprintError),
+    ):
+        client.simulate(xdr="AAABBB")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -461,6 +462,8 @@ def test_etag_304_without_cache_raises():
         return_value=httpx.Response(304)
     )
 
-    with StellarFootprintClient(base_url=BASE, etag_cache=False) as client:
-        with pytest.raises(StellarFootprintError, match="304"):
-            client.simulate(xdr="AAABBB")
+    with (
+        StellarFootprintClient(base_url=BASE, etag_cache=False) as client,
+        pytest.raises(StellarFootprintError, match="304"),
+    ):
+        client.simulate(xdr="AAABBB")

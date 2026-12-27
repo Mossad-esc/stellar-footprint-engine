@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import re
-from typing import List, Optional
 
 from .exceptions import StellarFootprintError
 from .models import (
@@ -20,10 +19,10 @@ from .models import (
 _FRAME_SEP_RE = re.compile(r"\r?\n\r?\n")
 
 
-def parse_sse_frame(raw_frame: str) -> Optional[BatchStreamEvent]:
+def parse_sse_frame(raw_frame: str) -> BatchStreamEvent | None:
     """Parse a single SSE frame, ignoring comment lines such as ``: ping``."""
     event_type = "message"
-    data_lines: List[str] = []
+    data_lines: list[str] = []
 
     for line in raw_frame.splitlines():
         if not line or line.startswith(":"):
@@ -64,10 +63,10 @@ class SseFrameParser:
     def __init__(self) -> None:
         self._buffer = ""
 
-    def feed(self, chunk: str) -> List[BatchStreamEvent]:
+    def feed(self, chunk: str) -> list[BatchStreamEvent]:
         """Feed a decoded text chunk and return any complete events."""
         self._buffer += chunk
-        events: List[BatchStreamEvent] = []
+        events: list[BatchStreamEvent] = []
         last_index = 0
 
         for match in _FRAME_SEP_RE.finditer(self._buffer):
@@ -82,7 +81,7 @@ class SseFrameParser:
 
         return events
 
-    def flush(self) -> List[BatchStreamEvent]:
+    def flush(self) -> list[BatchStreamEvent]:
         """Flush any trailing buffered frame at end-of-stream."""
         if not self._buffer.strip():
             self._buffer = ""

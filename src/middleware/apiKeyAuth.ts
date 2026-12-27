@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from "crypto";
+import { randomBytes, scryptSync, timingSafeEqual } from "crypto";
 
 import { Request, Response, NextFunction } from "express";
 
@@ -24,8 +24,10 @@ declare global {
   }
 }
 
+const API_KEY_HASH_SALT = randomBytes(16);
+
 function sha256(value: string): Buffer {
-  return createHash("sha256").update(value, "utf8").digest();
+  return scryptSync(value, API_KEY_HASH_SALT, 32);
 }
 
 function extractApiKey(req: Request): string | null {

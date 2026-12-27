@@ -9,20 +9,19 @@ import random
 import time
 from datetime import timezone
 from email.utils import parsedate_to_datetime
-from typing import Any, Dict, List, Optional, Union
+from typing import Any
 
 import httpx
 
 from .exceptions import ServiceError, StellarFootprintError
 from .models import Footprint, FootprintEntry, Network, XdrType
 
-
 DEFAULT_BASE_URL = "http://localhost:3000"
 DEFAULT_RETRIES = 2
 DEFAULT_RETRY_DELAY = 0.25
 
 
-def normalize_base_url(base_url: Optional[str] = None) -> str:
+def normalize_base_url(base_url: str | None = None) -> str:
     """
     Resolve and normalize the service base URL.
 
@@ -38,11 +37,11 @@ def normalize_base_url(base_url: Optional[str] = None) -> str:
 
 
 def build_headers(
-    api_key: Optional[str] = None,
-    idempotency_key: Optional[str] = None,
-) -> Dict[str, str]:
+    api_key: str | None = None,
+    idempotency_key: str | None = None,
+) -> dict[str, str]:
     """Build default or per-request HTTP headers."""
-    headers: Dict[str, str] = {"Content-Type": "application/json"}
+    headers: dict[str, str] = {"Content-Type": "application/json"}
     if api_key:
         headers["x-api-key"] = api_key
     if idempotency_key:
@@ -50,13 +49,13 @@ def build_headers(
     return headers
 
 
-def _serialize_footprint_keys(entries: List[Any]) -> List[str]:
+def _serialize_footprint_keys(entries: list[Any]) -> list[str]:
     return [entry.xdr if isinstance(entry, FootprintEntry) else str(entry) for entry in entries]
 
 
 def _serialize_footprint(
-    footprint: Union[Footprint, Dict[str, Any]],
-) -> Dict[str, List[str]]:
+    footprint: Footprint | dict[str, Any],
+) -> dict[str, list[str]]:
     if isinstance(footprint, Footprint):
         return {
             "readOnly": _serialize_footprint_keys(footprint.read_only),
@@ -78,20 +77,20 @@ def _serialize_footprint(
     }
 
 
-def build_simulate_payload(xdr: str, network: Network) -> Dict[str, Any]:
+def build_simulate_payload(xdr: str, network: Network) -> dict[str, Any]:
     return {"xdr": xdr, "network": network.value}
 
 
 def build_estimate_fee_payload(
     network: Network,
-    cpu_insns: Optional[str] = None,
-    mem_bytes: Optional[str] = None,
-    operation_type: Optional[str] = None,
-    footprint: Optional[Union[Footprint, Dict[str, Any]]] = None,
-    xdr: Optional[str] = None,
-    extend_to: Optional[int] = None,
-) -> Dict[str, Any]:
-    payload: Dict[str, Any] = {"network": network.value}
+    cpu_insns: str | None = None,
+    mem_bytes: str | None = None,
+    operation_type: str | None = None,
+    footprint: Footprint | dict[str, Any] | None = None,
+    xdr: str | None = None,
+    extend_to: int | None = None,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {"network": network.value}
     if cpu_insns is not None:
         payload["cpuInsns"] = cpu_insns
     if mem_bytes is not None:
@@ -111,7 +110,7 @@ def build_cost_breakdown_params(
     cpu_insns: str,
     mem_bytes: str,
     network: Network,
-) -> Dict[str, str]:
+) -> dict[str, str]:
     return {
         "cpuInsns": cpu_insns,
         "memBytes": mem_bytes,
@@ -121,13 +120,13 @@ def build_cost_breakdown_params(
 
 def build_decode_params(
     xdr: str,
-    xdr_type: Union[XdrType, str] = XdrType.TRANSACTION,
-) -> Dict[str, str]:
+    xdr_type: XdrType | str = XdrType.TRANSACTION,
+) -> dict[str, str]:
     type_value = xdr_type.value if isinstance(xdr_type, XdrType) else str(xdr_type)
     return {"xdr": xdr, "type": type_value}
 
 
-def build_diff_payload(xdr1: str, xdr2: str, network: Network) -> Dict[str, Any]:
+def build_diff_payload(xdr1: str, xdr2: str, network: Network) -> dict[str, Any]:
     return {"xdr1": xdr1, "xdr2": xdr2, "network": network.value}
 
 
@@ -136,7 +135,7 @@ def is_retryable_status(status_code: int) -> bool:
     return status_code == 429 or 500 <= status_code < 600
 
 
-def parse_retry_after(header_value: Optional[str]) -> Optional[float]:
+def parse_retry_after(header_value: str | None) -> float | None:
     """
     Parse an HTTP ``Retry-After`` header into a non-negative delay in seconds.
 
@@ -164,7 +163,7 @@ def parse_retry_after(header_value: Optional[str]) -> Optional[float]:
 def compute_retry_delay(
     attempt: int,
     retry_delay: float,
-    response: Optional[httpx.Response] = None,
+    response: httpx.Response | None = None,
 ) -> float:
     """
     Compute the sleep duration before the next retry attempt.
