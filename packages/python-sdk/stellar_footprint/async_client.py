@@ -439,11 +439,12 @@ class AsyncStellarFootprintClient:
     async def _post(
         self,
         path: str,
-        payload: dict[str, Any],
+        payload: dict[str, Any] | None = None,
         headers: dict[str, str] | None = None,
     ) -> Any:
+        body = payload or {}
         cache_key = (
-            f"POST:{path}:{json.dumps(payload, sort_keys=True)}"
+            f"POST:{path}:{json.dumps(body, sort_keys=True)}"
             if self._etag_cache is not None
             else None
         )
@@ -459,7 +460,7 @@ class AsyncStellarFootprintClient:
             req_headers["If-None-Match"] = cached["etag"]
         try:
             resp = await self._client.post(
-                path, json=payload, headers=req_headers or None
+                path, json=body, headers=req_headers or None
             )
         except httpx.RequestError as exc:
             raise StellarFootprintError(f"HTTP request failed: {exc}") from exc
@@ -470,11 +471,12 @@ class AsyncStellarFootprintClient:
     async def _get(
         self,
         path: str,
-        params: dict[str, str],
+        params: dict[str, str] | None = None,
         headers: dict[str, str] | None = None,
     ) -> Any:
+        query = params or {}
         cache_key = (
-            f"GET:{path}:{json.dumps(params, sort_keys=True)}"
+            f"GET:{path}:{json.dumps(query, sort_keys=True)}"
             if self._etag_cache is not None
             else None
         )
@@ -490,7 +492,7 @@ class AsyncStellarFootprintClient:
             req_headers["If-None-Match"] = cached["etag"]
         try:
             resp = await self._client.get(
-                path, params=params, headers=req_headers or None
+                path, params=query, headers=req_headers or None
             )
         except httpx.RequestError as exc:
             raise StellarFootprintError(f"HTTP request failed: {exc}") from exc
