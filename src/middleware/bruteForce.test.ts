@@ -60,7 +60,7 @@ describe("bruteForceMiddleware", () => {
     const promise = bruteForceMiddleware(makeReq(ip), makeRes(), next);
     await Promise.resolve();
     expect(next).not.toHaveBeenCalled(); // still awaiting the delay
-    jest.runAllTimers();
+    await jest.advanceTimersByTimeAsync(5000);
     await promise;
     expect(next).toHaveBeenCalledTimes(1);
   });
@@ -91,7 +91,7 @@ describe("bruteForceMiddleware", () => {
     const next = jest.fn();
     const res = makeRes();
     const promise = bruteForceMiddleware(makeReq(ip), res, next);
-    jest.runAllTimers();
+    await jest.advanceTimersByTimeAsync(5000);
     await promise;
 
     expect(next).toHaveBeenCalledTimes(1);

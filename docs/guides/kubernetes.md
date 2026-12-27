@@ -104,25 +104,25 @@ helm upgrade stellar-footprint charts/stellar-footprint-service \
 
 ### Key configuration options
 
-| Parameter | Default | Description |
-|---|---|---|
-| `replicaCount` | `2` | Pod replicas (ignored when HPA enabled) |
-| `image.repository` | `stellar-footprint-service` | Container image |
-| `image.tag` | `""` (uses `appVersion`) | Image tag |
-| `service.port` | `80` | Service port |
-| `service.targetPort` | `3000` | Container port |
-| `ingress.enabled` | `false` | Enable Ingress with TLS |
-| `ingress.annotations` | `cert-manager.io/cluster-issuer: letsencrypt-prod` | cert-manager annotations |
-| `autoscaling.enabled` | `true` | Enable HPA |
-| `autoscaling.minReplicas` | `2` | Minimum pods |
-| `autoscaling.maxReplicas` | `10` | Maximum pods |
-| `autoscaling.targetCPUUtilizationPercentage` | `70` | CPU target for scaling |
-| `podDisruptionBudget.enabled` | `true` | Enable PDB |
-| `podDisruptionBudget.minAvailable` | `1` | Min available during disruptions |
-| `networkPolicy.enabled` | `true` | Restrict ingress/egress |
-| `redis.enabled` | `false` | Set REDIS_URL and allow egress to Redis |
-| `config.*` | See `values.yaml` | Non-sensitive env vars (ConfigMap) |
-| `secrets.*` | See `values.yaml` | Sensitive env vars (Secret) |
+| Parameter                                    | Default                                            | Description                             |
+| -------------------------------------------- | -------------------------------------------------- | --------------------------------------- |
+| `replicaCount`                               | `2`                                                | Pod replicas (ignored when HPA enabled) |
+| `image.repository`                           | `stellar-footprint-service`                        | Container image                         |
+| `image.tag`                                  | `""` (uses `appVersion`)                           | Image tag                               |
+| `service.port`                               | `80`                                               | Service port                            |
+| `service.targetPort`                         | `3000`                                             | Container port                          |
+| `ingress.enabled`                            | `false`                                            | Enable Ingress with TLS                 |
+| `ingress.annotations`                        | `cert-manager.io/cluster-issuer: letsencrypt-prod` | cert-manager annotations                |
+| `autoscaling.enabled`                        | `true`                                             | Enable HPA                              |
+| `autoscaling.minReplicas`                    | `2`                                                | Minimum pods                            |
+| `autoscaling.maxReplicas`                    | `10`                                               | Maximum pods                            |
+| `autoscaling.targetCPUUtilizationPercentage` | `70`                                               | CPU target for scaling                  |
+| `podDisruptionBudget.enabled`                | `true`                                             | Enable PDB                              |
+| `podDisruptionBudget.minAvailable`           | `1`                                                | Min available during disruptions        |
+| `networkPolicy.enabled`                      | `true`                                             | Restrict ingress/egress                 |
+| `redis.enabled`                              | `false`                                            | Set REDIS_URL and allow egress to Redis |
+| `config.*`                                   | See `values.yaml`                                  | Non-sensitive env vars (ConfigMap)      |
+| `secrets.*`                                  | See `values.yaml`                                  | Sensitive env vars (Secret)             |
 
 ### Environment variables
 
@@ -159,14 +159,14 @@ The `k8s/` directory contains flat YAML manifests for simpler deployments withou
 
 ### Manifests Overview
 
-| File | Purpose |
-|---|---|
-| `k8s/deployment.yaml` | Pod spec, resource limits, health probes |
-| `k8s/service.yaml` | ClusterIP service exposing port 80 → 3000 |
-| `k8s/hpa.yaml` | Horizontal Pod Autoscaler (2–10 replicas) |
-| `k8s/configmap.yaml` | Non-sensitive environment variables |
+| File                       | Purpose                                        |
+| -------------------------- | ---------------------------------------------- |
+| `k8s/deployment.yaml`      | Pod spec, resource limits, health probes       |
+| `k8s/service.yaml`         | ClusterIP service exposing port 80 → 3000      |
+| `k8s/hpa.yaml`             | Horizontal Pod Autoscaler (2–10 replicas)      |
+| `k8s/configmap.yaml`       | Non-sensitive environment variables            |
 | `k8s/secret.yaml.template` | Template for sensitive values (RPC URLs, keys) |
-| `k8s/network-policy.yaml` | Ingress/egress restrictions |
+| `k8s/network-policy.yaml`  | Ingress/egress restrictions                    |
 
 ### Applying the Manifests
 

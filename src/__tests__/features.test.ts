@@ -23,11 +23,10 @@ describe("#431 simulatedAt", () => {
     });
 
     const result = await simulateTransaction("xdr", "testnet");
+    const simulatedAt = result.simulatedAt ?? "";
     expect(result.simulatedAt).toBeDefined();
-    expect(() => new Date(result.simulatedAt!)).not.toThrow();
-    expect(new Date(result.simulatedAt!).toISOString()).toBe(
-      result.simulatedAt,
-    );
+    expect(() => new Date(simulatedAt)).not.toThrow();
+    expect(new Date(simulatedAt).toISOString()).toBe(result.simulatedAt);
   });
 
   it("is preserved (not overwritten) when served from cache", () => {

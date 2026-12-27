@@ -2,23 +2,6 @@ import { Router, Request, Response, NextFunction } from "express";
 
 import { ErrorCode, HTTP_STATUS } from "../constants";
 import {
-  simulateRateLimiter,
-  decodeRateLimiter,
-  feeRateLimiter,
-} from "../middleware/rateLimiter";
-import {
-  simulateRateLimiter,
-  decodeRateLimiter,
-  feeRateLimiter,
-  retryRateLimiter,
-  requireScope,
-} from "../middleware/rateLimiter";
-import {
-  simulateRateLimiter,
-  decodeRateLimiter,
-  feeRateLimiter,
-} from "../middleware/rateLimiter";
-import {
   health,
   liveness,
   readiness,
@@ -42,21 +25,19 @@ import {
   getSimulateHistory,
   rpcStatus,
   rpcGateway,
-  rpcGateway,
-  rpcStatus,
   contractTtl,
   decodeBatch,
   simulateDependentBatchController,
 } from "./controllers";
-import { requireScope } from "../middleware/apiKeyAuth";
+import { requireAdminKey } from "../middleware/apiKeyAuth";
 import { staticCacheMiddleware } from "../middleware/httpCache";
 import {
   simulateRateLimiter,
   decodeRateLimiter,
   feeRateLimiter,
+  retryRateLimiter,
   rpcRateLimiter,
 } from "../middleware/rateLimiter";
-import { requireAdminKey } from "../middleware/apiKeyAuth";
 
 const router = Router();
 
@@ -166,7 +147,11 @@ router.get("/simulate/history", getSimulateHistory);
 router.get("/simulate/jobs/:jobId", getSimulationJob);
 
 // POST /simulate/jobs/:jobId/retry — manually redeliver a dead-lettered webhook
-router.post("/simulate/jobs/:jobId/retry", retrySimulationJob);
+router.post(
+  "/simulate/jobs/:jobId/retry",
+  retryRateLimiter,
+  retrySimulationJob,
+);
 
 // POST /simulate/batch/dag — dependency-graph-aware batch simulation with topological execution
 router.post("/simulate/batch/dag", simulateDependentBatchController);
@@ -186,9 +171,6 @@ router.get("/simulate/cost-breakdown", costBreakdownController);
 
 // GET /network/status — returns current network information
 router.get("/network/status", networkStatus);
-
-// GET /rpc/status — returns live RPC pool stats and circuit breaker state (#40)
-router.get("/rpc/status", rpcStatus);
 
 // POST /footprint/diff — compares two footprints and returns differences
 router.post("/footprint/diff", footprintDiffController);
@@ -223,31 +205,11 @@ router.get("/rpc/status", requireAdminKey, rpcStatus);
 
 // POST /rpc — JSON-RPC 2.0 gateway
 router.post("/rpc", rpcRateLimiter, rpcGateway);
-router.delete("/cache", requireScope("admin:cache"), invalidateCache);
-
-// DELETE /cache/contract/:contractId — invalidate cache entries for a specific contract
-router.delete(
-  "/cache/contract/:contractId",
-  requireScope("admin:cache"),
-  invalidateContractCacheController,
-);
-
-// POST /rpc — JSON-RPC 2.0 gateway
-router.post("/rpc", rpcGateway);
 
 // GET /openapi.json — serve raw OpenAPI spec as JSON
 router.get("/openapi.json", staticCacheMiddleware, openApiSpec);
 
-// GET /contract/:contractId/ttl — get contract TTL information
-router.get("/contract/:contractId/ttl", contractTtl);
-
-// POST /decode/batch — decode multiple XDR strings in a single request
-router.post("/decode/batch", decodeRateLimiter, decodeBatch);
-
 // GET /contract/:contractId/ttl — fetch on-chain TTL for a contract (#290)
 router.get("/contract/:contractId/ttl", contractTtl);
-
-// POST /decode/batch — decode multiple XDR values in one request (#291)
-router.post("/decode/batch", decodeRateLimiter, decodeBatch);
 
 export default router;

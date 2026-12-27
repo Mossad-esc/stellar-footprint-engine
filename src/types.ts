@@ -33,6 +33,8 @@ export interface FootprintEntry {
   type: "ContractData" | "ContractCode" | "Account" | "TrustLine" | "Unknown";
   contractId?: string;
   ttlInfo?: TtlInfo;
+}
+
 /**
  * RFC 7807 Problem Details for HTTP APIs
  * @see https://www.rfc-editor.org/rfc/rfc7807
@@ -184,6 +186,8 @@ export interface TtlExtensionRecommendation {
 
 /** Shared domain types — re-exported by service modules for backward compatibility. */
 
+export type Network = "mainnet" | "testnet" | "futurenet";
+
 /**
  * XDR decode target type.
  */
@@ -197,6 +201,7 @@ export interface DecodeResult {
   type: XdrType;
   decoded?: unknown;
   error?: string;
+  errorCode?: ErrorCode;
 }
 
 /**
@@ -205,19 +210,16 @@ export interface DecodeResult {
 export type FeeOperationType = "invoke" | "restore" | "extend";
 
 /**
- * Fee estimate result.
+ * Footprint input for comparison.
  */
-export type Network = "mainnet" | "testnet" | "futurenet";
-
-export type XdrType = "transaction" | "operation" | "ledger_key" | "auth_entry";
-
-export type FeeOperationType = "invoke" | "restore" | "extend";
-
 export interface FootprintInput {
   readOnly: string[];
   readWrite: string[];
 }
 
+/**
+ * Result of comparing two footprints.
+ */
 export interface FootprintDiffResult {
   added: FootprintInput;
   removed: FootprintInput;
@@ -234,6 +236,9 @@ export interface FootprintDiffResult {
   }>;
 }
 
+/**
+ * Fee estimate result.
+ */
 export interface FeeEstimate {
   baseFee: string;
   resourceFee: string;
@@ -249,52 +254,12 @@ export interface FeeEstimate {
 }
 
 /**
- * Footprint input for comparison.
- */
-export interface FootprintInput {
-  readOnly: string[];
-  readWrite: string[];
-}
-
-/**
- * Result of comparing two footprints.
- */
-export interface FootprintDiffResult {
-  /** Entries added in the 'after' footprint */
-  added: {
-    readOnly: string[];
-    readWrite: string[];
-  };
-  /** Entries removed in the 'after' footprint */
-  removed: {
-    readOnly: string[];
-    readWrite: string[];
-  };
-  /** Entries unchanged between before and after */
-  unchanged: {
-    readOnly: string[];
-    readWrite: string[];
-  };
-}
-
-/**
  * Optimization statistics (single source of truth).
  */
 export interface OptimizationStats {
   originalReadOnlyCount: number;
   optimizedReadOnlyCount: number;
   removedCount: number;
-}
-
-/**
- * Simulation result envelope returned by the public API.
- * Aligned with SimulateResult; adds remediation, resourceExceeded, and cachedAtLedger.
- */
-export interface DecodeResult {
-  success: boolean;
-  type: XdrType;
-  decoded?: unknown;
-  error?: string;
 }
 
 export interface SimulationCost {
@@ -310,8 +275,6 @@ export interface SimulationEnvelope {
   footprint?: {
     readOnly: FootprintEntry[];
     readWrite: FootprintEntry[];
-    readOnly: unknown[];
-    readWrite: unknown[];
     breakdown?: FootprintBreakdown;
   };
   contracts?: string[];
@@ -322,20 +285,11 @@ export interface SimulationEnvelope {
   ttl?: Record<string, TtlInfo>;
   ttlWarnings?: string[];
   optimized?: boolean;
-  rawFootprint?: {
-    readOnly: string[];
-    readWrite: string[];
-  };
   rawFootprint?: FootprintInput;
   footprintStats?: FootprintStats;
   invocation?: ContractInvocation;
   authEntries?: AuthEntry[];
   events?: ContractEvent[];
-  cost?: {
-    cpuInsns: string;
-    memBytes: string;
-    ttlExtension?: TtlExtensionRecommendation;
-  };
   cost?: SimulationCost;
   resourceFee?: string;
   error?: string;

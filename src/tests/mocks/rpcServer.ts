@@ -112,7 +112,7 @@ export async function startMockRpcServer(): Promise<MockRpcServerInstance> {
           res.writeHead(400, { "Content-Type": "application/json" });
           res.end(JSON.stringify({ error: `Unknown method: ${method}` }));
         }
-      } catch (err) {
+      } catch {
         res.writeHead(400, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: "Invalid JSON" }));
       }

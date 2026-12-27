@@ -124,10 +124,10 @@ npx sfe --help
 
 ### Configuration
 
-| Env variable  | Default                  | Description                           |
-|---------------|--------------------------|---------------------------------------|
-| `SFE_BASE_URL` | `http://localhost:3000` | URL of the running service            |
-| `SFE_API_KEY`  | *(none)*                | API key forwarded as `x-api-key`      |
+| Env variable   | Default                 | Description                                 |
+| -------------- | ----------------------- | ------------------------------------------- |
+| `SFE_BASE_URL` | `http://localhost:3000` | URL of the running service                  |
+| `SFE_API_KEY`  | _(none)_                | API key forwarded as `x-api-key`            |
 | `SFE_NETWORK`  | `testnet`               | Default network when `--network` is omitted |
 
 ### Commands
@@ -324,6 +324,7 @@ In development mode (`NODE_ENV !== "production"`), an interactive API playground
 - **Raw OpenAPI Spec:** `http://localhost:3000/api/v1/openapi.json`
 
 The playground includes:
+
 - Auto-generated code snippets in **TypeScript / JavaScript**, **Python**, **Go**, and **cURL** for every endpoint
 - Real-world Soroban transaction XDR examples
 - Interactive **Try It** execution with pre-configured Testnet credentials
@@ -466,20 +467,20 @@ stellar-footprint-service/
 
 ## 📚 Documentation & Tutorials
 
-| Guide / Tutorial | Description |
-|---|---|
-| [Understanding Soroban Footprints](./docs/guides/understanding-footprints.md) | Beginner-friendly introduction to Soroban footprints and how this service simplifies them |
-| [Footprint Optimization Patterns](./docs/guides/footprint-optimization.md) | In-depth guide to minimizing Soroban resource fees with 5 concrete contract patterns |
-| [Contributor Onboarding Walkthrough](./docs/contributing/onboarding-walkthrough.md) | Step-by-step guide from cloning the repo to your first merged PR, including setup troubleshooting |
-| [Soroban State Archival & Restoration Lifecycle](./docs/guides/state-archival-and-restoration.md) | Deep dive into TTLs, rent, archival states, and recovering entries via `POST /api/v1/restore` |
-| [Next.js dApp Integration Tutorial](./docs/tutorials/nextjs-dapp-integration.md) | End-to-end React/Next.js tutorial with Freighter Wallet and copy-pasteable `useSorobanSimulation` hook |
-| [Freighter Wallet Integration Guide](./docs/guides/wallet-integration.md) | Wiring up Freighter browser wallet with the simulate → sign → submit flow |
-| [Error Handling Guide](./docs/guides/error-handling.md) | Reference of error codes, HTTP status codes, response shapes, and retry strategies |
-| [Soroban Error Troubleshooting Handbook](./docs/guides/error-troubleshooting-handbook.md) | Comprehensive troubleshooting handbook mapping cryptic Soroban RPC host errors to plain-English fixes & FAQ |
-| [Caching Guide](./docs/guides/caching.md) | Redis vs in-memory dual-backend strategy, TTL configuration, and cache invalidation |
-| [Monitoring Guide](./docs/guides/monitoring.md) | Production Prometheus + Grafana setup, metrics, and alerting |
-| [Kubernetes Deployment Guide](./docs/guides/kubernetes.md) | Deploying and scaling the service on Kubernetes |
-| [Architecture Overview](./docs/architecture.md) | Component breakdown and architectural design decisions |
+| Guide / Tutorial                                                                                  | Description                                                                                                 |
+| ------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| [Understanding Soroban Footprints](./docs/guides/understanding-footprints.md)                     | Beginner-friendly introduction to Soroban footprints and how this service simplifies them                   |
+| [Footprint Optimization Patterns](./docs/guides/footprint-optimization.md)                        | In-depth guide to minimizing Soroban resource fees with 5 concrete contract patterns                        |
+| [Contributor Onboarding Walkthrough](./docs/contributing/onboarding-walkthrough.md)               | Step-by-step guide from cloning the repo to your first merged PR, including setup troubleshooting           |
+| [Soroban State Archival & Restoration Lifecycle](./docs/guides/state-archival-and-restoration.md) | Deep dive into TTLs, rent, archival states, and recovering entries via `POST /api/v1/restore`               |
+| [Next.js dApp Integration Tutorial](./docs/tutorials/nextjs-dapp-integration.md)                  | End-to-end React/Next.js tutorial with Freighter Wallet and copy-pasteable `useSorobanSimulation` hook      |
+| [Freighter Wallet Integration Guide](./docs/guides/wallet-integration.md)                         | Wiring up Freighter browser wallet with the simulate → sign → submit flow                                   |
+| [Error Handling Guide](./docs/guides/error-handling.md)                                           | Reference of error codes, HTTP status codes, response shapes, and retry strategies                          |
+| [Soroban Error Troubleshooting Handbook](./docs/guides/error-troubleshooting-handbook.md)         | Comprehensive troubleshooting handbook mapping cryptic Soroban RPC host errors to plain-English fixes & FAQ |
+| [Caching Guide](./docs/guides/caching.md)                                                         | Redis vs in-memory dual-backend strategy, TTL configuration, and cache invalidation                         |
+| [Monitoring Guide](./docs/guides/monitoring.md)                                                   | Production Prometheus + Grafana setup, metrics, and alerting                                                |
+| [Kubernetes Deployment Guide](./docs/guides/kubernetes.md)                                        | Deploying and scaling the service on Kubernetes                                                             |
+| [Architecture Overview](./docs/architecture.md)                                                   | Component breakdown and architectural design decisions                                                      |
 
 ## 🔍 Understanding Footprints
 

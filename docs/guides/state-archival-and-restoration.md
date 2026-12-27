@@ -35,13 +35,13 @@ Soroban solves this with **State Archival**:
 
 Soroban has three contract storage types, each with different archival rules:
 
-| Storage Type | Typical Use Case | Max TTL Extension | When TTL Expires | Restorable? |
-|---|---|---|---|---|
-| **Temporary** | Short-lived nonces, oracle quotes, session data | Shorter max TTL | **Permanently deleted** from the ledger | No |
-| **Persistent** | Token balances, user positions, voting records | Long max TTL (up to ~1 year) | **Archived** (evicted from active state) | Yes (`restoreFootprint`) |
-| **Instance** | Contract config, admin address, compiled WASM code | Tied to contract instance | **Archived** along with contract code | Yes (`restoreFootprint`) |
+| Storage Type   | Typical Use Case                                   | Max TTL Extension            | When TTL Expires                         | Restorable?              |
+| -------------- | -------------------------------------------------- | ---------------------------- | ---------------------------------------- | ------------------------ |
+| **Temporary**  | Short-lived nonces, oracle quotes, session data    | Shorter max TTL              | **Permanently deleted** from the ledger  | No                       |
+| **Persistent** | Token balances, user positions, voting records     | Long max TTL (up to ~1 year) | **Archived** (evicted from active state) | Yes (`restoreFootprint`) |
+| **Instance**   | Contract config, admin address, compiled WASM code | Tied to contract instance    | **Archived** along with contract code    | Yes (`restoreFootprint`) |
 
-> **Important:** A contract's **WASM bytecode (`ContractCode`)** and **contract instance (`ContractData` with `Instance` durability)** are both persistent. If either expires, *every* call to that contract will fail simulation until it is restored.
+> **Important:** A contract's **WASM bytecode (`ContractCode`)** and **contract instance (`ContractData` with `Instance` durability)** are both persistent. If either expires, _every_ call to that contract will fail simulation until it is restored.
 
 ---
 
@@ -95,12 +95,12 @@ sequenceDiagram
 
 ## TTL Metadata in `/api/v1/simulate`
 
-Every simulation response from `POST /api/v1/simulate` includes TTL inspection fields so your application can warn users *before* entries expire:
+Every simulation response from `POST /api/v1/simulate` includes TTL inspection fields so your application can warn users _before_ entries expire:
 
-| Field | Description |
-|---|---|
-| `ttl` | Map keyed by base64 `LedgerKey` XDR containing `liveUntilLedger`, `expiresInLedgers`, and `requiresRestore`. |
-| `ttlWarnings` | Human-readable warnings for entries below `TTL_WARNING_THRESHOLD_LEDGERS` (default: `240000` ledgers, ~14 days at ~5s/ledger). |
+| Field               | Description                                                                                                                                                                                      |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `ttl`               | Map keyed by base64 `LedgerKey` XDR containing `liveUntilLedger`, `expiresInLedgers`, and `requiresRestore`.                                                                                     |
+| `ttlWarnings`       | Human-readable warnings for entries below `TTL_WARNING_THRESHOLD_LEDGERS` (default: `240000` ledgers, ~14 days at ~5s/ledger).                                                                   |
 | `cost.ttlExtension` | Recommends a relative `extendTo` ledger count when entries fall below `TTL_EXTENSION_SAFETY_LEDGERS` (default: `100000` ledgers) and sets `restoreFirst: true` if any entry is already archived. |
 
 When an entry is archived, `requiresRestore` is `true` and `expiresInLedgers` is negative (or derived from the restoration preamble).
@@ -192,7 +192,9 @@ import * as StellarSdk from "@stellar/stellar-sdk";
 
 if (data.needsRestore && data.restoreXdr) {
   const networkPassphrase = StellarSdk.Networks.TESTNET;
-  const server = new StellarSdk.rpc.Server("https://soroban-testnet.stellar.org");
+  const server = new StellarSdk.rpc.Server(
+    "https://soroban-testnet.stellar.org",
+  );
 
   // Option A: Sign with a Keypair (backend / CLI)
   const restoreTx = StellarSdk.TransactionBuilder.fromXDR(
@@ -275,7 +277,7 @@ You can estimate the extension fee ahead of time with `POST /api/v1/estimate-fee
 
 ## Best Practices
 
-1. **Always handle `SIMULATION_RESTORE_REQUIRED` (`422`) in your UI** — Prompt the user with a clear two-step flow: *"Some contract state has expired and must be restored before your transaction can run."*
+1. **Always handle `SIMULATION_RESTORE_REQUIRED` (`422`) in your UI** — Prompt the user with a clear two-step flow: _"Some contract state has expired and must be restored before your transaction can run."_
 2. **Refresh the account sequence number after restoration** — Submitting `restoreXdr` increments the source account's sequence number by `1`. Always rebuild the original transaction before re-simulating.
 3. **Monitor `ttlWarnings` in production** — For critical contract WASM and instance entries, run a periodic job that checks TTLs and submits `extendFootprintTtl` before `liveUntilLedger` is reached.
 4. **Budget for rent** — Restoration fees depend on entry size (e.g., compiled WASM size) and network rent rates. Use `data.fee` and `data.resourceFee` from `/api/v1/restore` to display accurate costs to users.

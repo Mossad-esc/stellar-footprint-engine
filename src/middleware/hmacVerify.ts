@@ -3,7 +3,8 @@ import crypto from "crypto";
 import { Request, Response, NextFunction } from "express";
 
 import { recordFailure } from "./bruteForce";
-import { redisClient } from "../services/cache";
+import { ALLOW_CACHE_FALLBACK, redisClient } from "../services/cache";
+import { logger } from "../utils/logger";
 
 /**
  * #342 — HMAC-SHA256 signature verification middleware for inbound webhook routes.

@@ -43,9 +43,7 @@ async function waitForTransaction(
 ): Promise<StellarSdk.rpc.Api.GetSuccessfulTransactionResponse> {
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const txResponse = await server.getTransaction(hash);
-    if (
-      txResponse.status === StellarSdk.rpc.Api.GetTransactionStatus.SUCCESS
-    ) {
+    if (txResponse.status === StellarSdk.rpc.Api.GetTransactionStatus.SUCCESS) {
       return txResponse;
     }
     if (txResponse.status === StellarSdk.rpc.Api.GetTransactionStatus.FAILED) {

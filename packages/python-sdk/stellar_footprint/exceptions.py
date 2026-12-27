@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any
 
 
 class StellarFootprintError(Exception):
@@ -25,11 +25,11 @@ class ServiceError(StellarFootprintError):
     def __init__(
         self,
         message: str,
-        status_code: Optional[int] = None,
-        body: Optional[Any] = None,
-        code: Optional[str] = None,
-        request_id: Optional[str] = None,
-        retry_after: Optional[int] = None,
+        status_code: int | None = None,
+        body: Any | None = None,
+        code: str | None = None,
+        request_id: str | None = None,
+        retry_after: int | None = None,
     ) -> None:
         super().__init__(message)
         self.status_code = status_code

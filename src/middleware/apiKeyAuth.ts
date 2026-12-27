@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from "crypto";
+import { randomBytes, scryptSync, timingSafeEqual } from "crypto";
 
 import { Request, Response, NextFunction } from "express";
 
@@ -24,8 +24,10 @@ declare global {
   }
 }
 
+const API_KEY_HASH_SALT = randomBytes(16);
+
 function sha256(value: string): Buffer {
-  return createHash("sha256").update(value, "utf8").digest();
+  return scryptSync(value, API_KEY_HASH_SALT, 32);
 }
 
 function extractApiKey(req: Request): string | null {
@@ -48,11 +50,6 @@ function extractApiKey(req: Request): string | null {
   }
 
   return null;
-}
-
-function isAdminKeyHeader(req: Request): boolean {
-  const adminKey = req.headers["x-admin-key"];
-  return typeof adminKey === "string" && adminKey.trim() !== "";
 }
 
 function getClientIp(req: Request): string {
@@ -194,7 +191,7 @@ export function verifyApiKeyToken(token: string | null | undefined): boolean {
     return false;
   }
 
-  return findMatchingKey(token, configuredKeys) !== null;
+  return findMatchingKey(token, resolveCompiledKeys()) !== null;
 }
 
 /**
@@ -275,7 +272,7 @@ export function apiKeyAuth(
     res.status(HTTP_STATUS.SERVICE_UNAVAILABLE).json({
       success: false,
       error: "Service unavailable: invalid API key configuration",
-      code: ErrorCode.INTERNAL_ERROR,
+      code: ErrorCode.INTERNAL_SERVER_ERROR,
     });
     return;
   }

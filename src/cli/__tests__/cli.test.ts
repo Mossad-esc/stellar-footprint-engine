@@ -13,10 +13,7 @@ interface RecordedRequest {
 }
 
 function startMockServer(
-  handler: (
-    req: RecordedRequest,
-    res: http.ServerResponse,
-  ) => void,
+  handler: (req: RecordedRequest, res: http.ServerResponse) => void,
 ): Promise<{
   baseUrl: string;
   requests: RecordedRequest[];
@@ -64,12 +61,11 @@ function startMockServer(
 
 describe("sfe CLI", () => {
   let logSpy: jest.SpyInstance;
-  let errorSpy: jest.SpyInstance;
   let exitSpy: jest.SpyInstance;
 
   beforeEach(() => {
     logSpy = jest.spyOn(console, "log").mockImplementation(() => {});
-    errorSpy = jest.spyOn(console, "error").mockImplementation(() => {});
+    jest.spyOn(console, "error").mockImplementation(() => {});
     exitSpy = jest.spyOn(process, "exit").mockImplementation((code) => {
       throw new Error(`EXIT:${code}`);
     });
@@ -82,7 +78,12 @@ describe("sfe CLI", () => {
   it("sfe validate sends POST /api/v1/validate with network and api-key", async () => {
     const srv = await startMockServer((_req, res) => {
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ success: true, data: { valid: true, network: "mainnet" } }));
+      res.end(
+        JSON.stringify({
+          success: true,
+          data: { valid: true, network: "mainnet" },
+        }),
+      );
     });
 
     try {
@@ -105,7 +106,9 @@ describe("sfe CLI", () => {
       expect(srv.requests[0].url).toBe("/api/v1/validate");
       expect(srv.requests[0].headers["x-api-key"]).toBe("k123");
       expect(srv.requests[0].body).toEqual({ xdr: "AAAA", network: "mainnet" });
-      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('"valid": true'));
+      expect(logSpy).toHaveBeenCalledWith(
+        expect.stringContaining('"valid": true'),
+      );
     } finally {
       await srv.close();
     }
@@ -140,7 +143,9 @@ describe("sfe CLI", () => {
   it("sfe restore sends POST /api/v1/restore", async () => {
     const srv = await startMockServer((_req, res) => {
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ success: true, data: { restoreRequired: false } }));
+      res.end(
+        JSON.stringify({ success: true, data: { restoreRequired: false } }),
+      );
     });
 
     try {
@@ -182,14 +187,23 @@ describe("sfe CLI", () => {
     const srv = await startMockServer((req, res) => {
       if (req.url.startsWith("/api/v1/simulate/batch/stream")) {
         res.writeHead(200, { "Content-Type": "text/event-stream" });
-        res.write(`event: progress\ndata: ${JSON.stringify({ index: 0, total: 2, status: "simulating" })}\n\n`);
-        res.write(`event: result\ndata: ${JSON.stringify({ index: 0, success: true })}\n\n`);
+        res.write(
+          `event: progress\ndata: ${JSON.stringify({ index: 0, total: 2, status: "simulating" })}\n\n`,
+        );
+        res.write(
+          `event: result\ndata: ${JSON.stringify({ index: 0, success: true })}\n\n`,
+        );
         res.write(`event: complete\ndata: ${JSON.stringify({ total: 2 })}\n\n`);
         res.end();
         return;
       }
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ success: true, data: { results: [{ success: true }] } }));
+      res.end(
+        JSON.stringify({
+          success: true,
+          data: { results: [{ success: true }] },
+        }),
+      );
     });
 
     try {
@@ -232,7 +246,9 @@ describe("sfe CLI", () => {
       ]);
       expect(srv.requests[2].method).toBe("GET");
       expect(srv.requests[2].url).toContain("/api/v1/simulate/batch/stream?");
-      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('"event":"complete"'));
+      expect(logSpy).toHaveBeenCalledWith(
+        expect.stringContaining('"event":"complete"'),
+      );
     } finally {
       await srv.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -242,7 +258,13 @@ describe("sfe CLI", () => {
   it("sfe ttl, status, health, and cache flush hit expected endpoints", async () => {
     const srv = await startMockServer((_req, res) => {
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ success: true, status: "healthy", data: { ok: true } }));
+      res.end(
+        JSON.stringify({
+          success: true,
+          status: "healthy",
+          data: { ok: true },
+        }),
+      );
     });
 
     try {
@@ -257,7 +279,9 @@ describe("sfe CLI", () => {
         srv.baseUrl,
         "--json",
       ]);
-      expect(srv.requests[0].url).toBe("/api/v1/contract/C123/ttl?network=futurenet");
+      expect(srv.requests[0].url).toBe(
+        "/api/v1/contract/C123/ttl?network=futurenet",
+      );
 
       await createProgram().parseAsync([
         "node",

@@ -259,15 +259,10 @@ describe("GET /api/v1/simulate/batch/stream — SSE endpoint", () => {
 
     const progress = events.find((e) => e.event === "progress");
     expect(progress).toBeDefined();
-    expect((progress!.data as Record<string, unknown>).status).toBe(
-      "simulating",
-    );
-    expect(typeof (progress!.data as Record<string, unknown>).index).toBe(
-      "number",
-    );
-    expect(typeof (progress!.data as Record<string, unknown>).total).toBe(
-      "number",
-    );
+    const progressData = progress?.data as Record<string, unknown>;
+    expect(progressData.status).toBe("simulating");
+    expect(typeof progressData.index).toBe("number");
+    expect(typeof progressData.total).toBe("number");
   });
 
   it("result event contains success, footprint and cost fields", async () => {
@@ -277,7 +272,7 @@ describe("GET /api/v1/simulate/batch/stream — SSE endpoint", () => {
 
     const result = events.find((e) => e.event === "result");
     expect(result).toBeDefined();
-    const data = result!.data as Record<string, unknown>;
+    const data = result?.data as Record<string, unknown>;
     expect(data).toHaveProperty("success");
     expect(data).toHaveProperty("index");
   });

@@ -2,7 +2,7 @@ import * as StellarSdk from "@stellar/stellar-sdk";
 import * as fc from "fast-check";
 
 import { decodeXdr } from "../decoder";
-import type { FootprintEntry } from "../footprintParser";
+import { type FootprintEntry, LedgerKeyType } from "../footprintParser";
 import { optimizeFootprint } from "../optimizer";
 
 // ── Arbitraries ──────────────────────────────────────────────────────────────
@@ -244,7 +244,7 @@ describe("XDR serialization and optimizer property-based tests", () => {
         (readOnlyKeys, readWriteKeys, permWeights) => {
           const toEntry = (k: StellarSdk.xdr.LedgerKey): FootprintEntry => ({
             xdr: k.toXDR("base64"),
-            type: "Unknown",
+            type: LedgerKeyType.UNKNOWN,
           });
 
           const readOnlyEntries = readOnlyKeys.map(toEntry);

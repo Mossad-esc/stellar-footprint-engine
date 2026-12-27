@@ -415,7 +415,7 @@ If you want to serve on port 80/443 with TLS:
 
    This ensures the service returns `429` with a JSON error body when rate limiting is exceeded.
 
-3. Enable the site and obtain a TLS certificate:
+4. Enable the site and obtain a TLS certificate:
 
    ```bash
    sudo ln -s /etc/nginx/sites-available/stellar-footprint-service /etc/nginx/sites-enabled/
@@ -424,7 +424,7 @@ If you want to serve on port 80/443 with TLS:
    sudo certbot --nginx -d <your-domain.com>
    ```
 
-4. Verify HTTPS:
+5. Verify HTTPS:
 
    ```bash
    curl https://<your-domain.com>/health

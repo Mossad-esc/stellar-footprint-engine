@@ -567,7 +567,7 @@ export async function simulateTransaction(
       let response;
       try {
         response = await withRetry(
-          () => rpcCircuitBreaker.call(simulate, network),
+          () => rpcCircuitBreaker.get(network).call(simulate, network),
           `simulateTransaction:${network}`,
           // rpcClient already retries across the endpoint pool; a second retry
           // loop would multiply attempts against a degraded network.
@@ -697,16 +697,9 @@ export async function simulateTransaction(
     // ignore — cache without ledger tag
   }
   const cacheTtlMs = SIMULATION_CACHE_TTL_MS;
-  await withSpan(
-    "cache.set",
-    () => cache.set(cacheKey, result, cacheTtlMs),
-    { "cache.key": cacheKey, "cache.backend": cache.backend },
-  );
-
   const { cacheHit: _cacheHit, ...cacheable } = result;
   const entry =
     cachedAtLedger === undefined ? cacheable : { ...cacheable, cachedAtLedger };
-  const cacheTtlMs = parseInt(process.env.CACHE_TTL_MS || "60000", 10);
   await withSpan("cache.set", () => cache.set(cacheKey, entry, cacheTtlMs), {
     "cache.key": cacheKey,
     "cache.backend": cache.backend,

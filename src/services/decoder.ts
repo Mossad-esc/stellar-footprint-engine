@@ -1,25 +1,11 @@
 import * as StellarSdk from "@stellar/stellar-sdk";
 
-import {
-  type DecodeResult,
-  type XdrType,
-} from "../types";
-
-export type { DecodeResult, XdrType } from "../types";
 import { Network, getNetworkPassphrase } from "../config/stellar";
-import { MAX_XDR_DEPTH, MAX_XDR_NODES } from "../constants";
-import { ErrorCode } from "../constants";
+import { ErrorCode, MAX_XDR_DEPTH, MAX_XDR_NODES } from "../constants";
+import { type DecodeResult, type XdrType } from "../types";
 import { validateXdrStructure } from "../utils/validateXdrInput";
 
-export type XdrType = "transaction" | "operation" | "ledger_key" | "auth_entry";
-
-export interface DecodeResult {
-  success: boolean;
-  type: XdrType;
-  decoded?: unknown;
-  error?: string;
-  errorCode?: ErrorCode;
-}
+export type { DecodeResult, XdrType } from "../types";
 
 function normalizeXdrValue(
   value: unknown,
@@ -97,16 +83,17 @@ function normalizeXdrValue(
       );
     }
 
-    if (
-      typeof (value as { toXDR?: unknown }).toXDR === "function"
-    ) {
+    if (typeof (value as { toXDR?: unknown }).toXDR === "function") {
       return {
         value: (value as { toXDR: (fmt: string) => string }).toXDR("base64"),
         nodeCount: nextNodeCount,
       };
     }
 
-    if ("name" in value && typeof (value as { name?: unknown }).name === "string") {
+    if (
+      "name" in value &&
+      typeof (value as { name?: unknown }).name === "string"
+    ) {
       return {
         value: (value as { name: string }).name,
         nodeCount: nextNodeCount,

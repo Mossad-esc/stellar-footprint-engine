@@ -27,7 +27,6 @@
 import * as fs from "fs";
 import * as http from "http";
 import * as https from "https";
-import * as path from "path";
 
 import { Command } from "commander";
 
@@ -69,12 +68,16 @@ export interface RequestOptions {
   body?: unknown;
   baseUrl?: string;
   apiKey?: string;
+  timeoutMs?: number;
   headers?: Record<string, string>;
 }
+
+const DEFAULT_TIMEOUT_MS = 30_000;
 
 function resolveTransport(opts: {
   baseUrl?: string;
   apiKey?: string;
+  timeoutMs?: number;
   path: string;
 }) {
   const baseUrl =
@@ -87,20 +90,25 @@ function resolveTransport(opts: {
   const targetUrl = new URL(opts.path, baseUrl);
   const isHttps = targetUrl.protocol === "https:";
   const transport = isHttps ? https : http;
-  const port = parsed.port ? parseInt(parsed.port, 10) : isHttps ? 443 : 3000;
-  const basePath = (parsed.path ?? "").replace(/\/$/, "");
+  const port = targetUrl.port
+    ? parseInt(targetUrl.port, 10)
+    : isHttps
+      ? 443
+      : 80;
 
   return {
     transport,
-    hostname: parsed.hostname ?? "localhost",
+    hostname: targetUrl.hostname || "localhost",
     port,
-    fullPath: `${basePath}${opts.path}`,
+    fullPath: `${targetUrl.pathname}${targetUrl.search}`,
     apiKey,
+    timeoutMs,
   };
 }
 
 export function request<T>(opts: RequestOptions): Promise<T> {
-  const { transport, hostname, port, fullPath, apiKey } = resolveTransport(opts);
+  const { transport, hostname, port, fullPath, apiKey, timeoutMs } =
+    resolveTransport(opts);
 
   const bodyStr =
     opts.body !== undefined ? JSON.stringify(opts.body) : undefined;
@@ -127,7 +135,6 @@ export function request<T>(opts: RequestOptions): Promise<T> {
         const chunks: Buffer[] = [];
         res.on("data", (chunk: Buffer) => chunks.push(chunk));
         res.on("end", () => {
-          const statusCode = res.statusCode ?? 0;
           const raw = Buffer.concat(chunks).toString("utf8");
           const status = res.statusCode ?? 0;
           let parsedBody: unknown;
@@ -176,7 +183,8 @@ function streamSse(
   opts: { path: string; baseUrl?: string; apiKey?: string },
   onEvent: (event: string, data: unknown) => void,
 ): Promise<void> {
-  const { transport, hostname, port, fullPath, apiKey } = resolveTransport(opts);
+  const { transport, hostname, port, fullPath, apiKey } =
+    resolveTransport(opts);
   const headers: Record<string, string> = {
     Accept: "text/event-stream",
   };
@@ -205,7 +213,8 @@ function streamSse(
               if (
                 typeof parsedBody === "object" &&
                 parsedBody !== null &&
-                typeof (parsedBody as Record<string, unknown>).error === "string"
+                typeof (parsedBody as Record<string, unknown>).error ===
+                  "string"
               ) {
                 msg = (parsedBody as Record<string, unknown>).error as string;
               }
@@ -393,7 +402,11 @@ function handleRequestError(err: unknown, json: boolean): never {
     if (json) {
       console.log(
         JSON.stringify(
-          err.body ?? { success: false, error: err.message, status: err.status },
+          err.body ?? {
+            success: false,
+            error: err.message,
+            status: err.status,
+          },
           null,
           2,
         ),
@@ -410,7 +423,9 @@ function handleRequestError(err: unknown, json: boolean): never {
   die(`Request failed: ${msg}`);
 }
 
-export function parseBatchFile(filePath: string): Array<string | Record<string, unknown>> {
+export function parseBatchFile(
+  filePath: string,
+): Array<string | Record<string, unknown>> {
   const raw = fs.readFileSync(filePath, "utf8").trim();
   if (!raw) {
     throw new Error(`Batch file is empty: ${filePath}`);
@@ -429,8 +444,9 @@ export function parseBatchFile(filePath: string): Array<string | Record<string, 
       parsed !== null &&
       Array.isArray((parsed as { transactions?: unknown }).transactions)
     ) {
-      const txs = (parsed as { transactions: Array<string | Record<string, unknown>> })
-        .transactions;
+      const txs = (
+        parsed as { transactions: Array<string | Record<string, unknown>> }
+      ).transactions;
       if (txs.length === 0) {
         throw new Error(`Batch file contains no transactions: ${filePath}`);
       }
@@ -493,8 +509,7 @@ export async function handleSimulate(
       die(`Dry-run error: ${String(result.error ?? "unknown error")}`);
     }
 
-    const data =
-      (result.data as Record<string, unknown> | undefined) ?? result;
+    const data = (result.data as Record<string, unknown> | undefined) ?? result;
     console.log(
       `\n${c.bold("Simulate (dry-run)")} · network=${c.cyan(opts.network)} · ${c.green("✓ parsed")}`,
     );
@@ -538,8 +553,8 @@ export async function handleSimulate(
     }`,
   );
 
-  if (data.footprintStats) {
-    const s = data.footprintStats;
+  if (result.footprintStats) {
+    const s = result.footprintStats;
     table(
       [
         ["Read-only entries", String(s.readOnlyCount)],
@@ -551,7 +566,7 @@ export async function handleSimulate(
     );
   }
 
-  if (data.cost) {
+  if (result.cost) {
     table(
       [
         ["CPU instructions", Number(result.cost.cpuInsns).toLocaleString()],
@@ -567,19 +582,19 @@ export async function handleSimulate(
     );
   }
 
-  if (data.contracts?.length) {
+  if (result.contracts?.length) {
     table(
       result.contracts.map((id) => ["Contract", c.cyan(id)]),
       "Contracts Touched",
     );
   }
 
-  if (data.footprint) {
-    footprintSection("Read-only", data.footprint.readOnly);
-    footprintSection("Read-write", data.footprint.readWrite);
+  if (result.footprint) {
+    footprintSection("Read-only", result.footprint.readOnly);
+    footprintSection("Read-write", result.footprint.readWrite);
   }
 
-  if (data.warnings?.length) {
+  if (result.warnings?.length) {
     console.log(`\n${c.yellow("Warnings")}`);
     for (const w of result.warnings) {
       console.log(`  ${c.yellow("⚠")} ${w}`);
@@ -711,7 +726,7 @@ export async function handleDecode(
     die(`Decode error: ${result.error ?? "unknown error"}`);
   }
 
-  console.log(JSON.stringify(result.data, null, 2));
+  console.log(JSON.stringify(result.decoded, null, 2));
 }
 
 async function handleCost(xdr: string, opts: CommonOpts): Promise<void> {
@@ -1083,7 +1098,9 @@ async function handleStatus(opts: CommonOpts): Promise<void> {
     die(`Status error: ${result.error ?? "unknown error"}`);
   }
 
-  console.log(`\n${c.bold("Network Status")} · network=${c.cyan(opts.network)}`);
+  console.log(
+    `\n${c.bold("Network Status")} · network=${c.cyan(opts.network)}`,
+  );
   if (opts.network === "all") {
     for (const [net, info] of Object.entries(result.data)) {
       const rec =
@@ -1135,7 +1152,9 @@ async function handleHealth(opts: CommonOpts): Promise<void> {
   const statusStr = String(result.status ?? "ready");
   console.log(
     `\n${c.bold("Health")} · ${
-      statusStr === "unhealthy" ? c.red(`✗ ${statusStr}`) : c.green(`✓ ${statusStr}`)
+      statusStr === "unhealthy"
+        ? c.red(`✗ ${statusStr}`)
+        : c.green(`✓ ${statusStr}`)
     }`,
   );
   const checks = result.checks as
@@ -1143,7 +1162,10 @@ async function handleHealth(opts: CommonOpts): Promise<void> {
     | undefined;
   if (checks) {
     table(
-      Object.entries(checks).map(([k, v]) => [k, String(v?.status ?? "unknown")]),
+      Object.entries(checks).map(([k, v]) => [
+        k,
+        String(v?.status ?? "unknown"),
+      ]),
       "Checks",
     );
   }
@@ -1262,10 +1284,7 @@ export function createProgram(): Command {
       "Stellar Footprint Engine CLI — simulate, diff, decode, validate, and manage Soroban transactions",
     )
     .version("1.0.0")
-    .option(
-      "--url <url>",
-      "Override the service base URL (env: SFE_BASE_URL)",
-    )
+    .option("--url <url>", "Override the service base URL (env: SFE_BASE_URL)")
     .option(
       "--base-url <url>",
       "Override the service base URL (env: SFE_BASE_URL)",
@@ -1305,7 +1324,9 @@ export function createProgram(): Command {
   addCommonOptions(
     program
       .command("decode <xdr>")
-      .description("Decode an XDR string into human-readable JSON (no RPC call)")
+      .description(
+        "Decode an XDR string into human-readable JSON (no RPC call)",
+      )
       .option(
         "-t, --type <type>",
         "XDR type hint (e.g. TransactionEnvelope, LedgerKey)",
@@ -1384,7 +1405,9 @@ export function createProgram(): Command {
   addCommonOptions(
     program
       .command("status")
-      .description("Fetch current Stellar network status (use --network all for all configured networks)"),
+      .description(
+        "Fetch current Stellar network status (use --network all for all configured networks)",
+      ),
   ).action(async (opts: Record<string, unknown>, cmd: Command) => {
     await handleStatus(resolveCommonOpts(opts, cmd));
   });
@@ -1399,15 +1422,16 @@ export function createProgram(): Command {
   });
 
   // sfe cache flush
-  const cacheCmd = program
-    .command("cache")
-    .description("Manage service cache");
+  const cacheCmd = program.command("cache").description("Manage service cache");
 
   addCommonOptions(
     cacheCmd
       .command("flush")
       .description("Flush all cache entries or entries for a specific contract")
-      .option("--contract <id>", "Flush cache entries for a specific contract ID")
+      .option(
+        "--contract <id>",
+        "Flush cache entries for a specific contract ID",
+      )
       .option(
         "--admin-key <key>",
         "Admin key forwarded as x-admin-key (env: SFE_ADMIN_KEY)",

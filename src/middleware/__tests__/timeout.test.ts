@@ -82,7 +82,10 @@ describe("timeoutMiddleware", () => {
     timeoutMiddleware(req, res, next);
 
     const signal = res.locals.abortSignal as AbortSignal;
-    res.writableEnded = true;
+    Object.defineProperty(res, "writableEnded", {
+      value: true,
+      configurable: true,
+    });
     resEmit("finish");
     resEmit("close");
 

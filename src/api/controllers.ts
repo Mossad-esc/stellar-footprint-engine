@@ -1,4 +1,3 @@
-import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 
@@ -144,7 +143,6 @@ export async function readiness(
         },
       };
     } catch (err) {
-      cacheDegraded = true;
       checks.cache = {
         status: cacheFallbackEnabled ? "degraded" : "unhealthy",
         details: {
@@ -171,8 +169,6 @@ export async function readiness(
     const anyDegraded = Object.values(checks).some(
       (check) => check.status === "degraded",
     );
-    const anyDegraded =
-      cacheDegraded && checks.rpcCircuitBreaker.status === "healthy";
 
     if (allHealthy) {
       res.status(HTTP_STATUS.OK).json({
@@ -238,11 +234,15 @@ export async function simulate(
   const xdrCheck = validateXdrInput(xdr);
   if (!xdrCheck.valid) {
     return next(
-      new AppError(xdrCheck.error!, HTTP_STATUS.BAD_REQUEST, xdrCheck.code),
+      new AppError(
+        xdrCheck.error ?? ERROR_MESSAGES.MISSING_XDR,
+        HTTP_STATUS.BAD_REQUEST,
+        xdrCheck.code,
+      ),
     );
   }
 
-  const xdrValue = xdr!;
+  const xdrValue = xdr ?? "";
 
   if (
     network &&
@@ -266,9 +266,13 @@ export async function simulate(
     }
   }
 
-  // #288: validate maxLedgerAge when provided
-  if (maxLedgerAge !== undefined) {
-    const parsedMaxLedgerAge = Number(maxLedgerAge);
+  const net: Network = (network as Network) || DEFAULT_NETWORK;
+
+  // maxLedgerAge from query param or Cache-Control: max-age-ledgers=N
+  let maxLedgerAge: number | undefined;
+  const maxLedgerAgeQuery = req.query.maxLedgerAge as string | undefined;
+  if (maxLedgerAgeQuery !== undefined && maxLedgerAgeQuery !== "") {
+    const parsedMaxLedgerAge = Number(maxLedgerAgeQuery);
     if (!Number.isInteger(parsedMaxLedgerAge) || parsedMaxLedgerAge <= 0) {
       return next(
         new AppError(
@@ -278,16 +282,7 @@ export async function simulate(
         ),
       );
     }
-  }
-
-  const net: Network = (network as Network) || DEFAULT_NETWORK;
-
-  // maxLedgerAge from query param or Cache-Control: max-age-ledgers=N
-  let maxLedgerAge: number | undefined;
-  const maxLedgerAgeQuery = (req.query.maxLedgerAge as string) || "";
-  if (maxLedgerAgeQuery !== "") {
-    const parsed = parseInt(maxLedgerAgeQuery, 10);
-    if (!isNaN(parsed) && parsed > 0) maxLedgerAge = parsed;
+    maxLedgerAge = parsedMaxLedgerAge;
   }
   if (maxLedgerAge === undefined) {
     const cacheControl = (req.headers["cache-control"] as string) || "";
@@ -506,7 +501,7 @@ export async function simulateBatch(
         return Promise.reject(
           Object.assign(
             new AppError(
-              xdrCheck.error!,
+              xdrCheck.error ?? ERROR_MESSAGES.MISSING_XDR,
               HTTP_STATUS.BAD_REQUEST,
               ErrorCode.MISSING_XDR,
             ),
@@ -686,9 +681,34 @@ export async function footprintDiffController(
   res: Response,
   next: NextFunction,
 ): Promise<void> {
-  if (!validateBody(FootprintDiffBodySchema, req, res)) return;
-
-  const { before, after } = req.body;
+  const { before, after } = (req.body ?? {}) as {
+    before?: { readOnly?: unknown; readWrite?: unknown };
+    after?: { readOnly?: unknown; readWrite?: unknown };
+  };
+  if (!before || !after) {
+    return next(
+      new AppError(
+        "Missing required fields: before and after",
+        HTTP_STATUS.BAD_REQUEST,
+      ),
+    );
+  }
+  if (!Array.isArray(before.readOnly) || !Array.isArray(before.readWrite)) {
+    return next(
+      new AppError(
+        "Invalid before footprint: readOnly and readWrite must be arrays",
+        HTTP_STATUS.BAD_REQUEST,
+      ),
+    );
+  }
+  if (!Array.isArray(after.readOnly) || !Array.isArray(after.readWrite)) {
+    return next(
+      new AppError(
+        "Invalid after footprint: readOnly and readWrite must be arrays",
+        HTTP_STATUS.BAD_REQUEST,
+      ),
+    );
+  }
 
   const queryValidation = validateQuery(FootprintDiffQuerySchema, req.query);
   if (!queryValidation.success) {
@@ -705,7 +725,10 @@ export async function footprintDiffController(
   const { format } = queryValidation.data;
 
   try {
-    const diff = footprintDiff(before, after);
+    const diff = footprintDiff(
+      before as FootprintInput,
+      after as FootprintInput,
+    );
     if (format === "markdown") {
       res
         .status(HTTP_STATUS.OK)
@@ -789,7 +812,11 @@ export async function restore(
   const xdrCheck = validateXdrInput(xdr);
   if (!xdrCheck.valid) {
     return next(
-      new AppError(xdrCheck.error!, HTTP_STATUS.BAD_REQUEST, xdrCheck.code),
+      new AppError(
+        xdrCheck.error ?? ERROR_MESSAGES.MISSING_XDR,
+        HTTP_STATUS.BAD_REQUEST,
+        xdrCheck.code,
+      ),
     );
   }
 
@@ -807,7 +834,7 @@ export async function restore(
   const net: Network = (network as Network) || DEFAULT_NETWORK;
 
   try {
-    const result = await buildRestoreTransaction(xdr!, net);
+    const result = await buildRestoreTransaction(xdr ?? "", net);
     const response: ResponseEnvelope = { success: true, data: result };
     res.status(HTTP_STATUS.OK).json(response);
   } catch (err: unknown) {
@@ -832,73 +859,6 @@ export async function invalidateCache(
     res
       .status(HTTP_STATUS.OK)
       .json({ message: "Cache invalidated", backend: cache.backend });
-  } catch (err: unknown) {
-    if (err instanceof AppError) {
-      next(err);
-      return;
-    }
-    const message =
-      err instanceof Error ? err.message : ERROR_MESSAGES.UNEXPECTED_ERROR;
-    next(new AppError(message, HTTP_STATUS.INTERNAL_SERVER_ERROR));
-  }
-}
-
-export async function invalidateContractCacheController(
-  req: Request,
-  res: Response,
-  next: NextFunction,
-): Promise<void> {
-  try {
-    const adminKey = process.env.ADMIN_API_KEY;
-    if (adminKey) {
-      const provided =
-        (req.headers["x-admin-key"] as string | undefined) ??
-        req.headers.authorization?.replace(/^Bearer\s+/i, "");
-      if (!provided) {
-        return next(
-          new AppError(
-            "Admin credentials required",
-            HTTP_STATUS.UNAUTHORIZED,
-            ErrorCode.UNAUTHORIZED,
-          ),
-        );
-      }
-      if (provided !== adminKey) {
-        return next(
-          new AppError(
-            "Invalid admin credentials",
-            HTTP_STATUS.FORBIDDEN,
-            ErrorCode.FORBIDDEN,
-          ),
-        );
-      }
-    }
-
-    const { contractId } = req.params as { contractId?: string };
-    if (!contractId || contractId.trim() === "") {
-      return next(
-        new AppError(
-          "Missing required parameter: contractId",
-          HTTP_STATUS.BAD_REQUEST,
-        ),
-      );
-    }
-
-    if (!isValidContractId(contractId)) {
-      return next(
-        new AppError(
-          "Invalid contract ID: must be a valid Stellar contract StrKey",
-          HTTP_STATUS.BAD_REQUEST,
-          ErrorCode.INVALID_CONTRACT_ID,
-        ),
-      );
-    }
-
-    const count = await invalidateContractCache(contractId);
-    res.status(HTTP_STATUS.OK).json({
-      success: true,
-      purgedKeysCount: count,
-    });
   } catch (err: unknown) {
     if (err instanceof AppError) {
       next(err);
@@ -1129,7 +1089,12 @@ export function decode(req: Request, res: Response, next: NextFunction): void {
 
   const xdrCheck = validateXdrInput(normalizedXdr);
   if (!xdrCheck.valid) {
-    return next(new AppError(xdrCheck.error!, HTTP_STATUS.BAD_REQUEST));
+    return next(
+      new AppError(
+        xdrCheck.error ?? ERROR_MESSAGES.MISSING_XDR,
+        HTTP_STATUS.BAD_REQUEST,
+      ),
+    );
   }
 
   const validTypes: XdrType[] = [
@@ -1257,7 +1222,11 @@ export function simulateDryRun(
   const xdrCheck = validateXdrInput(xdr);
   if (!xdrCheck.valid) {
     return next(
-      new AppError(xdrCheck.error!, HTTP_STATUS.BAD_REQUEST, xdrCheck.code),
+      new AppError(
+        xdrCheck.error ?? ERROR_MESSAGES.MISSING_XDR,
+        HTTP_STATUS.BAD_REQUEST,
+        xdrCheck.code,
+      ),
     );
   }
 
@@ -1268,7 +1237,7 @@ export function simulateDryRun(
     );
   }
   try {
-    const result = analyzeDryRun(xdr!, net);
+    const result = analyzeDryRun(xdr ?? "", net);
     res.setHeader("X-Simulation-Mode", "dry-run");
     res.status(HTTP_STATUS.OK).json(result);
   } catch (err: unknown) {
@@ -1379,50 +1348,6 @@ export function getSimulateHistory(
   }
 }
 
-export async function rpcGateway(
-  req: Request,
-  res: Response,
-  next: NextFunction,
-): Promise<void> {
-  const { jsonrpc, id, method, params } = req.body ?? {};
-  if (jsonrpc !== "2.0" || id === undefined) {
-    res.status(400).json({
-      jsonrpc: "2.0",
-      id: id ?? null,
-      error: { code: -32600, message: "Invalid Request" },
-    });
-    return;
-  }
-  try {
-    if (method === "simulateTransaction") {
-      const [xdr, network] = params ?? [];
-      const result = await simulateTransaction(xdr, network || "testnet");
-      res.json({ jsonrpc: "2.0", id, result });
-      return;
-    }
-    if (method === "estimateFee") {
-      res.json({ jsonrpc: "2.0", id, result: {} });
-      return;
-    }
-    if (method === "decodeXdr") {
-      const [xdr, type] = params ?? [];
-      const result = decodeXdr(xdr, (type as XdrType) || "transaction");
-      res.json({ jsonrpc: "2.0", id, result });
-      return;
-    }
-    res.status(400).json({
-      jsonrpc: "2.0",
-      id,
-      error: { code: -32601, message: "Method not found" },
-    });
-  } catch (err) {
-    res.status(400).json({
-      jsonrpc: "2.0",
-      id,
-      error: { code: -32602, message: (err as Error).message },
-    });
-  }
-}
 // ---------------------------------------------------------------------------
 // Issue #24 — Server-Sent Events endpoint for real-time batch simulation status
 // ---------------------------------------------------------------------------
@@ -1586,41 +1511,29 @@ export async function invalidateContractCacheController(
   next: NextFunction,
 ): Promise<void> {
   const { contractId } = req.params as { contractId?: string };
-  if (!contractId) {
+  if (!contractId || contractId.trim() === "") {
     return next(
-      new AppError("Missing contractId", HTTP_STATUS.BAD_REQUEST),
+      new AppError(
+        "Missing required parameter: contractId",
+        HTTP_STATUS.BAD_REQUEST,
+      ),
+    );
+  }
+  if (!isValidContractId(contractId)) {
+    return next(
+      new AppError(
+        "Invalid contract ID: must be a valid Stellar contract StrKey",
+        HTTP_STATUS.BAD_REQUEST,
+        ErrorCode.INVALID_CONTRACT_ID,
+      ),
     );
   }
   try {
-    const cache = getCache();
-    await cache.deleteContract(contractId);
-    res
-      .status(HTTP_STATUS.OK)
-      .json({ message: `Cache invalidated for contract: ${contractId}` });
-  } catch (err: unknown) {
-// #40 — GET /rpc/status — Live RPC pool stats and circuit breaker state
-// ---------------------------------------------------------------------------
-
-export function rpcStatus(
-  req: Request,
-  res: Response,
-  next: NextFunction,
-): void {
-  try {
-    const adminKey = process.env.ADMIN_API_KEY;
-    if (adminKey) {
-      const provided =
-        (req.headers["x-admin-key"] as string | undefined) ||
-        (req.headers["authorization"] as string | undefined)?.replace(
-          "Bearer ",
-          "",
-        );
-      if (provided !== adminKey) {
-        return next(new AppError("Unauthorized", HTTP_STATUS.UNAUTHORIZED));
-      }
-    }
-    const stats = getRpcStats();
-    res.status(HTTP_STATUS.OK).json({ success: true, data: stats });
+    const count = await invalidateContractCache(contractId);
+    res.status(HTTP_STATUS.OK).json({
+      success: true,
+      purgedKeysCount: count,
+    });
   } catch (err: unknown) {
     if (err instanceof AppError) {
       next(err);
@@ -1633,7 +1546,7 @@ export function rpcStatus(
 }
 
 // ---------------------------------------------------------------------------
-// #279 — RPC status endpoint
+// #40 & #279 — GET /rpc/status — Live RPC pool stats and circuit breaker state
 // ---------------------------------------------------------------------------
 
 export async function rpcStatus(
@@ -1642,17 +1555,33 @@ export async function rpcStatus(
   next: NextFunction,
 ): Promise<void> {
   try {
+    const stats = getRpcStats();
     const state = rpcCircuitBreaker.getState();
     const cache = getCache();
     res.status(HTTP_STATUS.OK).json({
       success: true,
       data: {
+        ...stats,
         circuitBreaker: state,
         cacheBackend: cache.backend,
         timestamp: new Date().toISOString(),
       },
     });
   } catch (err: unknown) {
+    next(
+      err instanceof AppError
+        ? err
+        : new AppError(
+            err instanceof Error
+              ? err.message
+              : ERROR_MESSAGES.UNEXPECTED_ERROR,
+            HTTP_STATUS.INTERNAL_SERVER_ERROR,
+          ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
 // POST /simulate/jobs/:jobId/retry — manually redeliver a dead-lettered webhook
 // ---------------------------------------------------------------------------
 
@@ -1764,18 +1693,24 @@ export async function contractTtl(
 export async function rpcGateway(
   req: Request,
   res: Response,
-  next: NextFunction,
+  _next: NextFunction,
 ): Promise<void> {
-  const { method, params, id } = req.body as {
+  const { jsonrpc, method, params, id } = (req.body ?? {}) as {
+    jsonrpc?: unknown;
     method?: string;
     params?: unknown;
     id?: string | number;
   };
 
-  if (!method || typeof method !== "string") {
+  if (
+    jsonrpc !== "2.0" ||
+    id === undefined ||
+    !method ||
+    typeof method !== "string"
+  ) {
     res.status(HTTP_STATUS.BAD_REQUEST).json({
       jsonrpc: "2.0",
-      id: id ?? null,
+      id: null,
       error: {
         code: -32600,
         message: "Invalid Request",
@@ -1784,18 +1719,41 @@ export async function rpcGateway(
     return;
   }
 
-  const resolveParams = (): { xdr?: string; network?: Network } => {
+  const supportedMethods = new Set([
+    "simulateTransaction",
+    "estimateFee",
+    "decodeXdr",
+  ]);
+  if (!supportedMethods.has(method)) {
+    res.status(HTTP_STATUS.BAD_REQUEST).json({
+      jsonrpc: "2.0",
+      id,
+      error: {
+        code: -32601,
+        message: "Method not found",
+      },
+    });
+    return;
+  }
+
+  const resolveParams = (): {
+    xdr?: string;
+    network?: Network;
+    type?: string;
+  } => {
     if (Array.isArray(params)) {
-      const [xdr, network] = params as [string?, Network?];
-      return { xdr, network };
+      const [first, second] = params as [string?, string?];
+      return method === "decodeXdr"
+        ? { xdr: first, type: second }
+        : { xdr: first, network: second as Network | undefined };
     }
     if (params && typeof params === "object" && !Array.isArray(params)) {
-      return params as { xdr?: string; network?: Network };
+      return params as { xdr?: string; network?: Network; type?: string };
     }
     return {};
   };
 
-  const { xdr, network } = resolveParams();
+  const { xdr, network, type } = resolveParams();
   const net: Network = (network as Network) || DEFAULT_NETWORK;
 
   if (
@@ -1808,68 +1766,81 @@ export async function rpcGateway(
       id,
       error: {
         code: -32602,
-        message: "Invalid params: network must be mainnet, testnet, or futurenet",
-      },
-    });
-    return;
-  }
-
-  if (!xdr || typeof xdr !== "string") {
-    res.status(HTTP_STATUS.BAD_REQUEST).json({
-      jsonrpc: "2.0",
-      id,
-      error: {
-        code: -32602,
-        message: "Invalid params: xdr is required",
-      },
-    });
-    return;
-  }
-
-  const xdrCheck = validateXdrInput(xdr);
-  if (!xdrCheck.valid) {
-    res.status(HTTP_STATUS.BAD_REQUEST).json({
-      jsonrpc: "2.0",
-      id,
-      error: {
-        code: -32602,
-        message: xdrCheck.error,
+        message:
+          "Invalid params: network must be mainnet, testnet, or futurenet",
       },
     });
     return;
   }
 
   try {
-    if (method === "estimateFee") {
-      const result = await estimateFee("0", "0", net);
-      res.status(HTTP_STATUS.OK).json({
-        jsonrpc: "2.0",
-        id,
-        result,
-      });
+    if (method === "simulateTransaction") {
+      if (!xdr || typeof xdr !== "string") {
+        res.status(HTTP_STATUS.BAD_REQUEST).json({
+          jsonrpc: "2.0",
+          id,
+          error: { code: -32602, message: "Invalid params: xdr is required" },
+        });
+        return;
+      }
+      const result = await simulateTransaction(xdr, net);
+      res.status(HTTP_STATUS.OK).json({ jsonrpc: "2.0", id, result });
       return;
     }
 
+    if (method === "decodeXdr") {
+      if (!xdr || typeof xdr !== "string") {
+        res.status(HTTP_STATUS.BAD_REQUEST).json({
+          jsonrpc: "2.0",
+          id,
+          error: { code: -32602, message: "Invalid params: xdr is required" },
+        });
+        return;
+      }
+      const result = decodeXdr(xdr, (type as XdrType) || "transaction");
+      res.status(HTTP_STATUS.OK).json({ jsonrpc: "2.0", id, result });
+      return;
+    }
+
+    // method === "estimateFee"
+    if (xdr !== undefined) {
+      if (typeof xdr !== "string") {
+        res.status(HTTP_STATUS.BAD_REQUEST).json({
+          jsonrpc: "2.0",
+          id,
+          error: { code: -32602, message: "Invalid params: xdr is required" },
+        });
+        return;
+      }
+      const xdrCheck = validateXdrInput(xdr);
+      if (!xdrCheck.valid) {
+        res.status(HTTP_STATUS.BAD_REQUEST).json({
+          jsonrpc: "2.0",
+          id,
+          error: { code: -32602, message: xdrCheck.error },
+        });
+        return;
+      }
+      const result = await estimateFee("0", "0", net);
+      res.status(HTTP_STATUS.OK).json({ jsonrpc: "2.0", id, result });
+      return;
+    }
+
+    res.status(HTTP_STATUS.OK).json({ jsonrpc: "2.0", id, result: {} });
+  } catch (err: unknown) {
+    const message =
+      err instanceof Error ? err.message : ERROR_MESSAGES.UNEXPECTED_ERROR;
     res.status(HTTP_STATUS.BAD_REQUEST).json({
       jsonrpc: "2.0",
       id,
       error: {
-        code: -32601,
-        message: `Method not found: ${method}`,
+        code: -32602,
+        message,
       },
     });
-  } catch (err: unknown) {
-    const message =
-      err instanceof Error ? err.message : ERROR_MESSAGES.UNEXPECTED_ERROR;
-    res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({
-      jsonrpc: "2.0",
-      id,
-      error: {
-        code: -32603,
-        message: "Internal error",
-        data: message,
-      },
-    });
+  }
+}
+
 export function decodeBatch(
   req: Request,
   res: Response,

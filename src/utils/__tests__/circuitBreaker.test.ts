@@ -1,5 +1,5 @@
-import { CircuitBreaker } from "../circuitBreaker";
 import { metrics } from "../../middleware/metrics";
+import { CircuitBreaker, RpcCircuitBreakerRegistry } from "../circuitBreaker";
 
 jest.useFakeTimers();
 
@@ -157,9 +157,9 @@ describe("CircuitBreaker", () => {
         cb.call(() => Promise.reject(new Error("fail"))),
       ).rejects.toThrow();
 
-      const before = cb.getState().retryAfter!;
+      const before = cb.getState().retryAfter ?? 0;
       jest.advanceTimersByTime(3000);
-      const after = cb.getState().retryAfter!;
+      const after = cb.getState().retryAfter ?? 0;
 
       expect(after).toBeLessThan(before);
     });
@@ -209,7 +209,10 @@ describe("CircuitBreaker", () => {
     const readGaugeValue = async (network: string): Promise<number | null> => {
       const text = await metrics.getMetrics();
       const match = text.match(
-        new RegExp(`^rpc_circuit_breaker_state\\{network="${network}"\\}\\s+(\\d+)$`, "m"),
+        new RegExp(
+          `^rpc_circuit_breaker_state\\{network="${network}"\\}\\s+(\\d+)$`,
+          "m",
+        ),
       );
       return match ? Number(match[1]) : null;
     };

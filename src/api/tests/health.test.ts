@@ -1,4 +1,3 @@
-import { jest } from "@jest/globals";
 import express, { Express } from "express";
 import request from "supertest";
 
@@ -81,7 +80,7 @@ describe("Health Endpoints", () => {
         delete: jest.fn().mockResolvedValue(undefined),
         flush: jest.fn().mockResolvedValue(undefined),
       };
-      jest.spyOn(cacheModule, "getCache").mockReturnValue(mockCache);
+      jest.spyOn(cacheModule, "getCache").mockReturnValue(mockCache as never);
 
       // Mock circuit breaker as healthy
       (rpcCircuitBreaker.getState as jest.Mock).mockReturnValue({
@@ -117,7 +116,7 @@ describe("Health Endpoints", () => {
         delete: jest.fn().mockResolvedValue(undefined),
         flush: jest.fn().mockResolvedValue(undefined),
       };
-      jest.spyOn(cacheModule, "getCache").mockReturnValue(mockCache);
+      jest.spyOn(cacheModule, "getCache").mockReturnValue(mockCache as never);
 
       // Mock circuit breaker as healthy
       (rpcCircuitBreaker.getState as jest.Mock).mockReturnValue({
@@ -155,7 +154,7 @@ describe("Health Endpoints", () => {
         delete: jest.fn().mockResolvedValue(undefined),
         flush: jest.fn().mockResolvedValue(undefined),
       };
-      jest.spyOn(cacheModule, "getCache").mockReturnValue(mockCache);
+      jest.spyOn(cacheModule, "getCache").mockReturnValue(mockCache as never);
 
       // Mock circuit breaker as open
       (rpcCircuitBreaker.getState as jest.Mock).mockReturnValue({
@@ -190,7 +189,7 @@ describe("Health Endpoints", () => {
         delete: jest.fn().mockResolvedValue(undefined),
         flush: jest.fn().mockResolvedValue(undefined),
       };
-      jest.spyOn(cacheModule, "getCache").mockReturnValue(mockCache);
+      jest.spyOn(cacheModule, "getCache").mockReturnValue(mockCache as never);
 
       // Mock circuit breaker as open
       (rpcCircuitBreaker.getState as jest.Mock).mockReturnValue({
@@ -224,7 +223,7 @@ describe("Health Endpoints", () => {
         delete: jest.fn().mockResolvedValue(undefined),
         flush: jest.fn().mockResolvedValue(undefined),
       };
-      jest.spyOn(cacheModule, "getCache").mockReturnValue(mockCache);
+      jest.spyOn(cacheModule, "getCache").mockReturnValue(mockCache as never);
       jest.spyOn(cacheModule, "isCacheFallbackEnabled").mockReturnValue(true);
 
       // Mock circuit breaker as healthy
@@ -259,7 +258,7 @@ describe("Health Endpoints", () => {
         delete: jest.fn().mockResolvedValue(undefined),
         flush: jest.fn().mockResolvedValue(undefined),
       };
-      jest.spyOn(cacheModule, "getCache").mockReturnValue(mockCache);
+      jest.spyOn(cacheModule, "getCache").mockReturnValue(mockCache as never);
       jest.spyOn(cacheModule, "isCacheFallbackEnabled").mockReturnValue(false);
 
       // Mock circuit breaker as healthy
@@ -298,7 +297,7 @@ describe("Health Endpoints", () => {
         delete: jest.fn().mockResolvedValue(undefined),
         flush: jest.fn().mockResolvedValue(undefined),
       };
-      jest.spyOn(cacheModule, "getCache").mockReturnValue(mockCache);
+      jest.spyOn(cacheModule, "getCache").mockReturnValue(mockCache as never);
 
       // Mock circuit breaker as half-open
       (rpcCircuitBreaker.getState as jest.Mock).mockReturnValue({

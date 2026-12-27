@@ -10,5 +10,5 @@
     "sourceMap": false
   },
   "include": ["src/**/*", "test/**/*"],
-  "exclude": ["node_modules", "dist", ".test-dist"]
+  "exclude": ["node_modules", "dist", ".test-dist", "src/__tests__"]
 }

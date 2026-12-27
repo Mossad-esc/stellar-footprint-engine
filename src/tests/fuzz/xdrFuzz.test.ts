@@ -120,7 +120,7 @@ describe("XDR fuzzing suite (#90)", () => {
 
       if (!validation.valid) {
         expect(typeof validation.error).toBe("string");
-        expect(validation.error!.length).toBeGreaterThan(0);
+        expect(validation.error?.length).toBeGreaterThan(0);
       }
 
       try {

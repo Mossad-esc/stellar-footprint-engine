@@ -1,7 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 
 import { ErrorCode, getErrorCodeByMessage } from "../constants";
-import { Translations, getTranslations, resolveLocale } from "../i18n";
+import { Translations, getTranslations } from "../i18n";
 import { en } from "../i18n/en";
 import { ProblemDetails, ResponseEnvelope } from "../types";
 import { AppError } from "../utils/AppError";
@@ -82,7 +82,8 @@ const errorCodeTitles: Partial<Record<ErrorCode, string>> = {
 };
 
 function titleForCode(code: ErrorCode): string {
-  if (errorCodeTitles[code]) return errorCodeTitles[code]!;
+  const title = errorCodeTitles[code];
+  if (title) return title;
   // Fallback: replace underscores with spaces and title-case each word
   return code
     .split("_")
@@ -162,14 +163,17 @@ export function errorHandler(
     return;
   }
 
-  const statusCode = isAppError(err) ? err.statusCode! : 500;
+  const statusCode =
+    isAppError(err) && err.statusCode !== undefined ? err.statusCode : 500;
   const isNonAppServerError = statusCode >= 500 && !(err instanceof AppError);
 
   if (statusCode >= 500) {
     const log = (res.locals["logger"] as typeof logger | undefined) ?? logger;
     log.error(
       { err, requestId: res.locals.requestId },
-      err instanceof Error && err.message ? err.message : "Internal server error",
+      err instanceof Error && err.message
+        ? err.message
+        : "Internal server error",
     );
   }
 
@@ -179,8 +183,6 @@ export function errorHandler(
       ? err.message
       : en.INTERNAL_SERVER_ERROR;
 
-  const key = enValueToKey[rawMessage];
-  const message = key ? (t[key] as string) : rawMessage;
   const code = isNonAppServerError
     ? ErrorCode.INTERNAL_SERVER_ERROR
     : isAppError(err) && err.code
@@ -188,9 +190,7 @@ export function errorHandler(
       : getErrorCodeByMessage(rawMessage, statusCode);
 
   const key = enValueToKey[rawMessage];
-  const message = key
-    ? (t[key] as string)
-    : (t[code as keyof Translations] as string | undefined) ?? rawMessage;
+  const message = key ? (t[key] as string) : rawMessage;
 
   if (acceptsProblemJson(req)) {
     res.set("Content-Type", "application/problem+json");

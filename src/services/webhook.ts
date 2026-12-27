@@ -174,15 +174,6 @@ const BACKOFF_DELAYS_MS = [1_000, 5_000, 30_000];
 const jobs = new Map<string, WebhookJob>();
 const pendingTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
-export function clearPendingTimer(jobId: string): void {
-  const timer = pendingTimers.get(jobId);
-  if (timer) {
-    clearTimeout(timer);
-    pendingTimers.delete(jobId);
-  }
-}
-const pendingTimers = new Map<string, NodeJS.Timeout>();
-
 export function createJob(webhookUrl: string): string {
   if (!isValidHttpsUrl(webhookUrl)) {
     throw new InvalidWebhookUrlError(webhookUrl);
@@ -269,23 +260,12 @@ export async function deliverWebhook(
   // ULA/link-local addresses at delivery time.
   if (!(await isAllowedWebhookUrl(job.webhookUrl))) {
     job.status = "failed";
+    job.deliveryStatus = "failed";
     job.completedAt = new Date().toISOString();
     return;
   }
 
-  for (let attempt = 1; attempt <= retries; attempt++) {
-    job.attempts = attempt;
-
-    // Recompute payload, timestamp, and signature on every attempt so retries
-    // carry fresh timestamps outside strict receiver replay windows.
-    const payload = JSON.stringify({ jobId, ...result });
-    const signature = signPayload(payload);
-
-    try {
   const payload = JSON.stringify({ jobId, ...result });
-  const timestamp = Math.floor(Date.now() / 1000);
-  const signature = signPayload(payload, timestamp);
-  const maxAttempts = retries + 1;
 
   return new Promise<void>((resolve) => {
     const runAttempt = (attemptNum: number): void => {
@@ -295,6 +275,9 @@ export async function deliverWebhook(
         return;
       }
       current.attempts = attemptNum;
+
+      const timestamp = Math.floor(Date.now() / 1000);
+      const signature = signPayload(payload, timestamp);
 
       const headers: Record<string, string> = {
         "Content-Type": "application/json",
@@ -313,16 +296,6 @@ export async function deliverWebhook(
         headers,
         body: payload,
         signal: AbortSignal.timeout(WEBHOOK_FETCH_TIMEOUT_MS),
-      });
-
-      if (res.ok) {
-        job.status = "delivered";
-        job.completedAt = new Date().toISOString();
-        return;
-      }
-    } catch {
-      // retry on network errors or timeouts
-    }
       })
         .then((res) => {
           if (res.ok) {

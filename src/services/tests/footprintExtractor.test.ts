@@ -1,11 +1,7 @@
 import * as StellarSdk from "@stellar/stellar-sdk";
 
 import * as stellarConfig from "../../config/stellar";
-import {
-  sacFootprint,
-  sacInstanceEntry,
-  TEST_ACCOUNT,
-} from "../../tests/fixtures/footprints";
+import { TEST_ACCOUNT } from "../../tests/fixtures/footprints";
 import {
   extractFootprint,
   calculateFootprintStats,

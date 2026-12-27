@@ -2,7 +2,6 @@ import { Network } from "@config/stellar";
 import { getRpcServer } from "@config/stellar";
 import * as StellarSdk from "@stellar/stellar-sdk";
 
-import { getCache, invalidateContractCache } from "./cache";
 import { env } from "../config/env";
 import { logger } from "../utils/logger";
 

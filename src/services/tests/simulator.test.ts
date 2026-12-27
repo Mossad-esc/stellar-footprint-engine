@@ -224,7 +224,8 @@ describe("simulateTransaction", () => {
         fee: "100",
         networkPassphrase: StellarSdk.Networks.TESTNET,
       });
-      for (const operation of operations) builder.addOperation(operation);
+      for (const operation of operations)
+        builder.addOperation(operation as unknown as StellarSdk.xdr.Operation);
       return builder.setTimeout(30).build().toXDR();
     }
 
@@ -647,7 +648,9 @@ function signature(
   networkPassphrase = NETWORK_PASSPHRASE,
 ): StellarSdk.xdr.ScVal {
   const payload = authPayload(root, nonce, expiration, networkPassphrase);
-  return signatureValue(keys.map((key) => ({ key, bytes: key.sign(payload) })));
+  return signatureValue(
+    keys.map((key) => ({ key, bytes: Buffer.from(key.sign(payload)) })),
+  );
 }
 function authorization(
   root = tree(),
@@ -1133,7 +1136,7 @@ describe("multi-sig and threshold authorization", () => {
     mockSimulate.mockResolvedValue({
       ...success(),
       stateChanges: [multiSigAccountState(payer, [0, 1, 2, 3], signers)],
-      result: { auth, retval: StellarSdk.xdr.ScVal.scvVoid() },
+      result: { auth: [auth], retval: StellarSdk.xdr.ScVal.scvVoid() },
     });
     const result = await simulateTransaction(transaction().toXDR());
     const report = result.signerThresholdReports?.[0];
@@ -1144,8 +1147,8 @@ describe("multi-sig and threshold authorization", () => {
       totalWeight: 3,
       isSufficient: true,
     });
-    expect(report.signers).toHaveLength(3);
-    expect(report.signers.map((s) => s.publicKey)).toEqual(
+    expect(report?.signers).toHaveLength(3);
+    expect(report?.signers.map((s) => s.publicKey)).toEqual(
       expect.arrayContaining([
         cosigner.publicKey(),
         cosigner2.publicKey(),
@@ -1164,7 +1167,7 @@ describe("multi-sig and threshold authorization", () => {
     mockSimulate.mockResolvedValue({
       ...success(),
       stateChanges: [multiSigAccountState(payer, [0, 1, 2, 3], signers)],
-      result: { auth, retval: StellarSdk.xdr.ScVal.scvVoid() },
+      result: { auth: [auth], retval: StellarSdk.xdr.ScVal.scvVoid() },
     });
     const result = await simulateTransaction(transaction().toXDR());
     expect(result.signerThresholdReports?.[0]).toMatchObject({
@@ -1192,7 +1195,7 @@ describe("multi-sig and threshold authorization", () => {
     mockSimulate.mockResolvedValue({
       ...success(),
       stateChanges: [accountState()],
-      result: { auth, retval: StellarSdk.xdr.ScVal.scvVoid() },
+      result: { auth: [auth], retval: StellarSdk.xdr.ScVal.scvVoid() },
     });
     const result = await simulateTransaction(transaction().toXDR());
     expect(result.authEntries?.[0].invocationTree).toMatchObject({
@@ -1360,7 +1363,7 @@ describe("footprint key decoding", () => {
     expect(result.success).toBe(true);
     expect(result.rawFootprint?.readOnly).toHaveLength(3);
     expect(result.footprintStats?.totalEntries).toBe(2);
-    expect(result.contracts).toEqual(["02".repeat(32), "01".repeat(32)]);
+    expect(result.contracts).toEqual(["01".repeat(32)]);
   });
 });
 

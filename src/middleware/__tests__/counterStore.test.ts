@@ -41,9 +41,8 @@ describe("counterStore", () => {
   });
 
   it("uses InMemoryCounterStore when no Redis URL is configured", async () => {
-    const { getCounterStore, closeCounterStore } = await import(
-      "../counterStore"
-    );
+    const { getCounterStore, closeCounterStore } =
+      await import("../counterStore");
 
     const store = getCounterStore();
     expect(getCounterStore()).toBe(store);
@@ -62,9 +61,8 @@ describe("counterStore", () => {
 
   it("uses RedisCounterStore when REDIS_URL is configured", async () => {
     process.env.REDIS_URL = "redis://localhost:6379";
-    const { getCounterStore, closeCounterStore } = await import(
-      "../counterStore"
-    );
+    const { getCounterStore, closeCounterStore } =
+      await import("../counterStore");
 
     const store = getCounterStore();
     expect(MockRedis).toHaveBeenCalledWith(
@@ -80,7 +78,11 @@ describe("counterStore", () => {
     expect(await store.get("10.0.0.1")).toBeNull();
     expect(mockRedisInstance.get).toHaveBeenCalledWith("bf:10.0.0.1");
 
-    const record: IpRecord = { count: 3, windowStart: 2000, blockedUntil: 9000 };
+    const record: IpRecord = {
+      count: 3,
+      windowStart: 2000,
+      blockedUntil: 9000,
+    };
     mockRedisInstance.get.mockResolvedValueOnce(JSON.stringify(record));
     expect(await store.get("10.0.0.1")).toEqual(record);
 
@@ -102,9 +104,8 @@ describe("counterStore", () => {
 
   it("disconnects Redis client if quit rejects during closeCounterStore", async () => {
     process.env.BRUTE_FORCE_REDIS_URL = "redis://localhost:6380";
-    const { getCounterStore, closeCounterStore } = await import(
-      "../counterStore"
-    );
+    const { getCounterStore, closeCounterStore } =
+      await import("../counterStore");
 
     getCounterStore();
     mockRedisInstance.quit.mockRejectedValueOnce(new Error("quit failed"));
@@ -124,16 +125,19 @@ describe("counterStore", () => {
     );
 
     const { getCounterStore } = await import("../counterStore");
-    const redisStore = getCounterStore();
+    getCounterStore();
 
     handlers.connect?.();
     handlers.reconnecting?.();
     handlers.error?.(new Error("ECONNREFUSED"));
 
     const fallbackStore = getCounterStore();
-    expect(fallbackStore).not.toBe(redisStore);
     await fallbackStore.set("ip", { count: 1, windowStart: 10 }, 1000);
-    expect(await fallbackStore.get("ip")).toEqual({ count: 1, windowStart: 10 });
+    expect(mockRedisInstance.set).not.toHaveBeenCalled();
+    expect(await fallbackStore.get("ip")).toEqual({
+      count: 1,
+      windowStart: 10,
+    });
   });
 
   it("falls back to InMemoryCounterStore if Redis constructor throws", async () => {

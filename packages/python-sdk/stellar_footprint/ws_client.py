@@ -10,14 +10,17 @@ import asyncio
 import json
 import os
 import threading
-from typing import Any, AsyncIterator, Callable, Dict, List, Optional, Set
+from collections.abc import AsyncIterator
+from typing import Any, Callable, cast
 from urllib.parse import urlparse, urlunparse
+
+from typing_extensions import Self
 
 from .exceptions import StellarFootprintError
 from .models import Network, SimulationResult
 
 
-def normalize_ws_url(raw_url: Optional[str] = None) -> str:
+def normalize_ws_url(raw_url: str | None = None) -> str:
     """Convert an HTTP(S) or WS(S) base URL into a ``/ws`` WebSocket URL."""
     url = (
         raw_url or os.environ.get("SFE_BASE_URL", "http://localhost:3000")
@@ -55,18 +58,18 @@ class AsyncStellarFootprintWsClient:
 
     def __init__(
         self,
-        url: Optional[str] = None,
-        api_key: Optional[str] = None,
-        token: Optional[str] = None,
-        headers: Optional[Dict[str, str]] = None,
+        url: str | None = None,
+        api_key: str | None = None,
+        token: str | None = None,
+        headers: dict[str, str] | None = None,
         reconnect: bool = True,
         max_reconnect_attempts: int = 5,
         reconnect_delay: float = 0.5,
         request_timeout: float = 30.0,
-        connect_fn: Optional[Callable[..., Any]] = None,
+        connect_fn: Callable[..., Any] | None = None,
     ) -> None:
         self._url = normalize_ws_url(url)
-        self._headers: Dict[str, str] = dict(headers or {})
+        self._headers: dict[str, str] = dict(headers or {})
         resolved_key = api_key or os.environ.get("SFE_API_KEY")
         if resolved_key:
             self._headers.setdefault("x-api-key", resolved_key)
@@ -80,20 +83,20 @@ class AsyncStellarFootprintWsClient:
         self._connect_fn = connect_fn
 
         self._ws: Any = None
-        self._recv_task: Optional[asyncio.Task[None]] = None
+        self._recv_task: asyncio.Task[None] | None = None
         self._closed_by_client = False
         self._seq = 0
-        self._active_subscriptions: Set[str] = set()
-        self._pending_simulations: Dict[str, asyncio.Future[SimulationResult]] = {}
-        self._pending_order: List[str] = []
-        self._pending_acks: Dict[str, List[asyncio.Future[None]]] = {}
-        self._event_queue: asyncio.Queue[Dict[str, Any]] = asyncio.Queue()
+        self._active_subscriptions: set[str] = set()
+        self._pending_simulations: dict[str, asyncio.Future[SimulationResult]] = {}
+        self._pending_order: list[str] = []
+        self._pending_acks: dict[str, list[asyncio.Future[None]]] = {}
+        self._event_queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
 
-    async def __aenter__(self) -> "AsyncStellarFootprintWsClient":
+    async def __aenter__(self) -> Self:
         await self.connect()
         return self
 
-    async def __aexit__(self, *_: Any) -> None:
+    async def __aexit__(self, *_: object) -> None:
         await self.close()
 
     @property
@@ -109,7 +112,7 @@ class AsyncStellarFootprintWsClient:
 
     async def _open_socket(self) -> None:
         connect_fn = self._connect_fn or _load_websockets_connect()
-        kwargs: Dict[str, Any] = {}
+        kwargs: dict[str, Any] = {}
         if self._headers:
             kwargs["additional_headers"] = self._headers
 
@@ -145,7 +148,7 @@ class AsyncStellarFootprintWsClient:
     async def simulate(
         self,
         xdr: str,
-        network: Optional[Network] = None,
+        network: Network | None = None,
     ) -> SimulationResult:
         """Send a ``simulate`` action with a correlation ID and await its result."""
         if not xdr:
@@ -159,7 +162,7 @@ class AsyncStellarFootprintWsClient:
         self._pending_simulations[req_id] = fut
         self._pending_order.append(req_id)
 
-        payload: Dict[str, Any] = {"action": "simulate", "xdr": xdr, "id": req_id}
+        payload: dict[str, Any] = {"action": "simulate", "xdr": xdr, "id": req_id}
         if network is not None:
             payload["network"] = network.value
 
@@ -171,7 +174,7 @@ class AsyncStellarFootprintWsClient:
             if req_id in self._pending_order:
                 self._pending_order.remove(req_id)
 
-    async def listen(self) -> AsyncIterator[Dict[str, Any]]:
+    async def listen(self) -> AsyncIterator[dict[str, Any]]:
         """Yield incoming decoded JSON messages from the WebSocket."""
         while True:
             msg = await self._event_queue.get()
@@ -199,7 +202,7 @@ class AsyncStellarFootprintWsClient:
         self._reject_all_pending(StellarFootprintError("WebSocket closed by client"))
         await self._event_queue.put({"__ws_closed__": True})
 
-    async def _send_json(self, payload: Dict[str, Any]) -> None:
+    async def _send_json(self, payload: dict[str, Any]) -> None:
         if self._ws is None:
             raise StellarFootprintError("WebSocket is not connected")
         await self._ws.send(json.dumps(payload))
@@ -213,7 +216,7 @@ class AsyncStellarFootprintWsClient:
                     self._handle_raw_message(str(raw))
             except asyncio.CancelledError:
                 raise
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 if self._closed_by_client:
                     break
                 self._ws = None
@@ -229,7 +232,7 @@ class AsyncStellarFootprintWsClient:
                 try:
                     await self._open_socket()
                     return
-                except Exception:
+                except Exception:  # noqa: BLE001, S112
                     continue
             else:
                 self._ws = None
@@ -251,7 +254,7 @@ class AsyncStellarFootprintWsClient:
                 try:
                     await self._open_socket()
                     return
-                except Exception:
+                except Exception:  # noqa: BLE001, S112
                     continue
 
     def _handle_raw_message(self, raw: str) -> None:
@@ -279,35 +282,35 @@ class AsyncStellarFootprintWsClient:
             if target_id is None and self._pending_order:
                 target_id = self._pending_order[0]
             if target_id is not None and str(target_id) in self._pending_simulations:
-                fut = self._pending_simulations.pop(str(target_id))
+                sim_fut = self._pending_simulations.pop(str(target_id))
                 if str(target_id) in self._pending_order:
                     self._pending_order.remove(str(target_id))
-                if not fut.done():
-                    fut.set_result(SimulationResult.model_validate(msg))
+                if not sim_fut.done():
+                    sim_fut.set_result(SimulationResult.model_validate(msg))
         elif msg_type == "simulation_error":
             target_id = msg.get("id")
             if target_id is None and self._pending_order:
                 target_id = self._pending_order[0]
             if target_id is not None and str(target_id) in self._pending_simulations:
-                fut = self._pending_simulations.pop(str(target_id))
+                err_fut = self._pending_simulations.pop(str(target_id))
                 if str(target_id) in self._pending_order:
                     self._pending_order.remove(str(target_id))
-                if not fut.done():
-                    fut.set_exception(
+                if not err_fut.done():
+                    err_fut.set_exception(
                         StellarFootprintError(str(msg.get("error", "Simulation failed")))
                     )
 
     def _reject_all_pending(self, exc: Exception) -> None:
-        for fut in self._pending_simulations.values():
-            if not fut.done():
-                fut.set_exception(exc)
+        for sim_fut in self._pending_simulations.values():
+            if not sim_fut.done():
+                sim_fut.set_exception(exc)
         self._pending_simulations.clear()
         self._pending_order.clear()
 
         for queue in self._pending_acks.values():
-            for fut in queue:
-                if not fut.done():
-                    fut.set_exception(exc)
+            for ack_fut in queue:
+                if not ack_fut.done():
+                    ack_fut.set_exception(exc)
         self._pending_acks.clear()
 
 
@@ -331,11 +334,11 @@ class StellarFootprintWsClient:
         future = asyncio.run_coroutine_threadsafe(coro, self._loop)
         return future.result()
 
-    def __enter__(self) -> "StellarFootprintWsClient":
+    def __enter__(self) -> Self:
         self.connect()
         return self
 
-    def __exit__(self, *_: Any) -> None:
+    def __exit__(self, *_: object) -> None:
         self.close()
 
     def connect(self) -> None:
@@ -350,9 +353,12 @@ class StellarFootprintWsClient:
     def simulate(
         self,
         xdr: str,
-        network: Optional[Network] = None,
+        network: Network | None = None,
     ) -> SimulationResult:
-        return self._run(self._async_client.simulate(xdr, network=network))
+        return cast(
+            SimulationResult,
+            self._run(self._async_client.simulate(xdr, network=network)),
+        )
 
     def close(self) -> None:
         try:

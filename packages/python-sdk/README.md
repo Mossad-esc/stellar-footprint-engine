@@ -46,25 +46,25 @@ asyncio.run(main())
 
 ## Configuration
 
-| Parameter  | Env variable    | Default                    |
-|------------|-----------------|----------------------------|
-| `base_url` | `SFE_BASE_URL`  | `http://localhost:3000`    |
-| `api_key`  | `SFE_API_KEY`   | *(none)*                   |
-| `network`  | —               | `Network.TESTNET`          |
-| `timeout`  | —               | `30.0` seconds             |
+| Parameter  | Env variable   | Default                 |
+| ---------- | -------------- | ----------------------- |
+| `base_url` | `SFE_BASE_URL` | `http://localhost:3000` |
+| `api_key`  | `SFE_API_KEY`  | _(none)_                |
+| `network`  | —              | `Network.TESTNET`       |
+| `timeout`  | —              | `30.0` seconds          |
 
 ## Available Methods
 
 Both `StellarFootprintClient` and `AsyncStellarFootprintClient` expose the same interface (async variants use `await`):
 
-| Method | Endpoint | Returns |
-|--------|----------|---------|
-| `simulate(xdr, network?)` | `POST /api/v1/simulate` | `SimulationResult` |
-| `estimate_fee(cpu_insns, mem_bytes, network?, operation_type?)` | `POST /api/v1/estimate-fee` | `FeeEstimate` |
-| `cost_breakdown(cpu_insns, mem_bytes, network?)` | `GET /api/v1/simulate/cost-breakdown` | `FeeEstimate` |
-| `decode(xdr, xdr_type?)` | `GET /api/v1/decode` | `dict` |
-| `diff(xdr1, xdr2, network?)` | `POST /api/v1/footprint/diff` | `FootprintDiff` |
-| `health()` | `GET /api/v1/health` | `dict` |
+| Method                                                          | Endpoint                              | Returns            |
+| --------------------------------------------------------------- | ------------------------------------- | ------------------ |
+| `simulate(xdr, network?)`                                       | `POST /api/v1/simulate`               | `SimulationResult` |
+| `estimate_fee(cpu_insns, mem_bytes, network?, operation_type?)` | `POST /api/v1/estimate-fee`           | `FeeEstimate`      |
+| `cost_breakdown(cpu_insns, mem_bytes, network?)`                | `GET /api/v1/simulate/cost-breakdown` | `FeeEstimate`      |
+| `decode(xdr, xdr_type?)`                                        | `GET /api/v1/decode`                  | `dict`             |
+| `diff(xdr1, xdr2, network?)`                                    | `POST /api/v1/footprint/diff`         | `FootprintDiff`    |
+| `health()`                                                      | `GET /api/v1/health`                  | `dict`             |
 
 ## Error Handling
 

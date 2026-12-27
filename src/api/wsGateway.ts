@@ -351,38 +351,74 @@ function extractWsAuthToken(
     }
   }
 
-    case "simulate": {
-      const xdr = msg.xdr as string | undefined;
-      const network = (msg.network as Network | undefined) || DEFAULT_NETWORK;
-      const id = msg.id;
+  const apiKeyHeader = req.headers["x-api-key"];
+  if (typeof apiKeyHeader === "string" && apiKeyHeader.trim().length > 0) {
+    return apiKeyHeader.trim();
+  }
 
-      if (!xdr) {
-        sendJson(ws, {
-          type: "simulation_error",
-          ...(id !== undefined ? { id } : {}),
-          error: "Missing required field: xdr",
-        });
-        return;
+  const queryToken = query.get("token") ?? query.get("api_key");
+  if (queryToken && queryToken.trim().length > 0) {
+    return queryToken.trim();
+  }
+
+  const protocolHeader = req.headers["sec-websocket-protocol"];
+  if (typeof protocolHeader === "string") {
+    for (const part of protocolHeader.split(",")) {
+      const trimmed = part.trim();
+      if (trimmed.length > 0 && trimmed !== "json") {
+        return trimmed;
       }
     }
   }
 
-      simulateTransaction(xdr, network)
-        .then((result) => {
-          sendJson(ws, {
-            type: "simulation_result",
-            ...(id !== undefined ? { id } : {}),
-            ...result,
-          });
-        })
-        .catch((err: unknown) => {
-          sendJson(ws, {
-            type: "simulation_error",
-            ...(id !== undefined ? { id } : {}),
-            error: err instanceof Error ? err.message : "Simulation failed",
-          });
-        });
-      break;
+  return null;
+}
+
+function rejectUpgrade(
+  socket: Duplex,
+  statusCode: number,
+  statusText: string,
+): void {
+  socket.write(
+    `HTTP/1.1 ${statusCode} ${statusText}\r\nConnection: close\r\n\r\n`,
+  );
+  socket.destroy();
+}
+
+function handleUpgrade(
+  server: WsServerLike,
+  req: http.IncomingMessage,
+  socket: Duplex,
+  head: Buffer,
+): void {
+  let pathname = "/";
+  let query = new URLSearchParams();
+  try {
+    const parsed = new URL(req.url ?? "/", "http://localhost");
+    pathname = parsed.pathname;
+    query = parsed.searchParams;
+  } catch {
+    socket.destroy();
+    return;
+  }
+
+  if (pathname !== "/ws") {
+    socket.destroy();
+    return;
+  }
+
+  const clientIp = req.socket?.remoteAddress ?? "";
+  if (clientIp && (isIpBlocked(clientIp) || !isIpAllowed(clientIp))) {
+    rejectUpgrade(socket, 403, "Forbidden");
+    return;
+  }
+
+  const configuredKeys = resolveConfiguredKeys();
+  if (configuredKeys.length > 0) {
+    const token = extractWsAuthToken(req, query);
+    if (!verifyApiKeyToken(token)) {
+      rejectUpgrade(socket, 401, "Unauthorized");
+      return;
     }
   }
 

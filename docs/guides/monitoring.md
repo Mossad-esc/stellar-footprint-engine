@@ -21,10 +21,10 @@ All metrics are exposed at `GET /metrics` in Prometheus text format. The service
 
 ### HTTP Metrics
 
-| Metric | Type | Labels | Description |
-|---|---|---|---|
-| `http_requests_total` | Counter | `method`, `route`, `status_code`, `network` | Total HTTP requests handled |
-| `http_request_duration_seconds` | Histogram | `method`, `route`, `network` | Request duration; buckets: 1ms–5s |
+| Metric                          | Type      | Labels                                      | Description                       |
+| ------------------------------- | --------- | ------------------------------------------- | --------------------------------- |
+| `http_requests_total`           | Counter   | `method`, `route`, `status_code`, `network` | Total HTTP requests handled       |
+| `http_request_duration_seconds` | Histogram | `method`, `route`, `network`                | Request duration; buckets: 1ms–5s |
 
 **Key derived queries**
 
@@ -44,30 +44,30 @@ histogram_quantile(0.95, rate(http_request_duration_seconds_bucket[5m]))
 
 ### Simulation Metrics
 
-| Metric | Type | Labels | Description |
-|---|---|---|---|
-| `simulate_requests_total` | Counter | `network`, `status` (`success`/`failure`) | Simulation attempts by outcome |
-| `simulate_duration_seconds` | Histogram | `network` | End-to-end simulation latency; buckets: 100ms–30s |
-| `active_simulations` | Gauge | — | Currently in-flight simulations |
-| `simulate_request_xdr_bytes` | Histogram | — | Raw XDR payload size; buckets: 256B–64KB |
-| `simulate_footprint_entries` | Histogram | `type` | Footprint entries per simulation; buckets: 0–100 |
+| Metric                       | Type      | Labels                                    | Description                                       |
+| ---------------------------- | --------- | ----------------------------------------- | ------------------------------------------------- |
+| `simulate_requests_total`    | Counter   | `network`, `status` (`success`/`failure`) | Simulation attempts by outcome                    |
+| `simulate_duration_seconds`  | Histogram | `network`                                 | End-to-end simulation latency; buckets: 100ms–30s |
+| `active_simulations`         | Gauge     | —                                         | Currently in-flight simulations                   |
+| `simulate_request_xdr_bytes` | Histogram | —                                         | Raw XDR payload size; buckets: 256B–64KB          |
+| `simulate_footprint_entries` | Histogram | `type`                                    | Footprint entries per simulation; buckets: 0–100  |
 
 ### Cache Metrics
 
-| Metric | Type | Labels | Description |
-|---|---|---|---|
-| `cache_hits_total` | Counter | `cache_type` | Cache hits (label value: `simulation`) |
-| `cache_misses_total` | Counter | `cache_type` | Cache misses |
-| `cache_l1_hits_total` | Counter | `cache_type` | Total number of L1 (in-memory) cache hits |
-| `cache_l1_misses_total` | Counter | `cache_type` | Total number of L1 (in-memory) cache misses |
-| `cache_l2_hits_total` | Counter | `cache_type` | Total number of L2 (Redis) cache hits |
-| `cache_l2_misses_total` | Counter | `cache_type` | Total number of L2 (Redis) cache misses |
-| `cache_operations_total` | Counter | `tier`, `operation`, `status` | Total cache operations by tier, operation, and status |
-| `cache_memory_keys_count` | Gauge | — | Number of keys in the in-memory cache |
-| `cache_memory_bytes_estimate` | Gauge | — | Estimated memory usage of the in-memory cache in bytes |
-| `cache_evictions_total` | Counter | `tier` | Total number of cache evictions |
-| `cache_emergency_trims_total` | Counter | — | Total number of emergency heap-pressure trims |
-| `cache_operation_duration_seconds` | Histogram | `operation` (`get`/`set`), `backend` | Cache latency; buckets: 0.5ms–500ms |
+| Metric                             | Type      | Labels                               | Description                                            |
+| ---------------------------------- | --------- | ------------------------------------ | ------------------------------------------------------ |
+| `cache_hits_total`                 | Counter   | `cache_type`                         | Cache hits (label value: `simulation`)                 |
+| `cache_misses_total`               | Counter   | `cache_type`                         | Cache misses                                           |
+| `cache_l1_hits_total`              | Counter   | `cache_type`                         | Total number of L1 (in-memory) cache hits              |
+| `cache_l1_misses_total`            | Counter   | `cache_type`                         | Total number of L1 (in-memory) cache misses            |
+| `cache_l2_hits_total`              | Counter   | `cache_type`                         | Total number of L2 (Redis) cache hits                  |
+| `cache_l2_misses_total`            | Counter   | `cache_type`                         | Total number of L2 (Redis) cache misses                |
+| `cache_operations_total`           | Counter   | `tier`, `operation`, `status`        | Total cache operations by tier, operation, and status  |
+| `cache_memory_keys_count`          | Gauge     | —                                    | Number of keys in the in-memory cache                  |
+| `cache_memory_bytes_estimate`      | Gauge     | —                                    | Estimated memory usage of the in-memory cache in bytes |
+| `cache_evictions_total`            | Counter   | `tier`                               | Total number of cache evictions                        |
+| `cache_emergency_trims_total`      | Counter   | —                                    | Total number of emergency heap-pressure trims          |
+| `cache_operation_duration_seconds` | Histogram | `operation` (`get`/`set`), `backend` | Cache latency; buckets: 0.5ms–500ms                    |
 
 **Key derived query**
 
@@ -81,12 +81,12 @@ histogram_quantile(0.95, rate(http_request_duration_seconds_bucket[5m]))
 
 ### RPC / Infrastructure & Singleflight Metrics
 
-| Metric | Type | Labels | Description |
-|---|---|---|---|
-| `rpc_errors_total` | Counter | `network`, `error_type` | RPC errors by network and error category |
-| `rpc_hedged_requests_total` | Counter | `result` (`dispatched`/`won`) | Total hedged RPC requests dispatched and their win rate |
-| `singleflight_coalesced_total` | Counter | — | Total number of coalesced singleflight requests |
-| `singleflight_pending_total` | Gauge | — | Number of currently pending singleflight calls |
+| Metric                         | Type    | Labels                        | Description                                             |
+| ------------------------------ | ------- | ----------------------------- | ------------------------------------------------------- |
+| `rpc_errors_total`             | Counter | `network`, `error_type`       | RPC errors by network and error category                |
+| `rpc_hedged_requests_total`    | Counter | `result` (`dispatched`/`won`) | Total hedged RPC requests dispatched and their win rate |
+| `singleflight_coalesced_total` | Counter | —                             | Total number of coalesced singleflight requests         |
+| `singleflight_pending_total`   | Gauge   | —                             | Number of currently pending singleflight calls          |
 
 ### Node.js Default Metrics (auto-collected)
 
@@ -117,11 +117,11 @@ curl http://localhost:3000/metrics | head -20
 
 Access points:
 
-| Service | URL | Default credentials |
-|---|---|---|
-| Stellar Service | http://localhost:3000 | — |
-| Prometheus | http://localhost:9090 | — |
-| Grafana | http://localhost:3001 | `admin` / `admin` |
+| Service         | URL                   | Default credentials |
+| --------------- | --------------------- | ------------------- |
+| Stellar Service | http://localhost:3000 | —                   |
+| Prometheus      | http://localhost:9090 | —                   |
+| Grafana         | http://localhost:3001 | `admin` / `admin`   |
 
 **Change the Grafana password before exposing to the internet.**
 
@@ -162,14 +162,14 @@ The dashboard includes panels for: request rate, error rate, P50/P95/P99 latency
 
 ## Key Metrics to Watch
 
-| Metric | Target | Alert threshold |
-|---|---|---|
-| Error rate (`4xx`+`5xx`) | < 1% | > 5% for 2 min |
-| P95 request latency | < 500 ms | > 1 s for 5 min |
-| Cache hit rate | > 80% | < 50% for 10 min |
-| `active_simulations` | < 50 | > 100 sustained |
-| Event loop lag | < 100 ms | > 500 ms |
-| Heap used | < 70% of limit | > 85% of limit |
+| Metric                   | Target         | Alert threshold  |
+| ------------------------ | -------------- | ---------------- |
+| Error rate (`4xx`+`5xx`) | < 1%           | > 5% for 2 min   |
+| P95 request latency      | < 500 ms       | > 1 s for 5 min  |
+| Cache hit rate           | > 80%          | < 50% for 10 min |
+| `active_simulations`     | < 50           | > 100 sustained  |
+| Event loop lag           | < 100 ms       | > 500 ms         |
+| Heap used                | < 70% of limit | > 85% of limit   |
 
 ---
 
@@ -177,13 +177,13 @@ The dashboard includes panels for: request rate, error rate, P50/P95/P99 latency
 
 Production alert rules are defined in `monitoring/prometheus/alerts.yml` and loaded by `monitoring/prometheus.yml` via `rule_files`:
 
-| Alert | Severity | Condition | `for` |
-|---|---|---|---|
-| `StellarRpcCircuitBreakerOpen` | `critical` | `rpc_circuit_breaker_state == 2` | `30s` |
-| `HighSimulationErrorRate` | `warning` | Simulation failure rate > 5% over 5m | `5m` |
-| `StellarRpcHighLatency` | `warning` | `simulate_duration_seconds_bucket` p95 > 2s over 5m | `5m` |
-| `RedisCacheUnavailable` | `critical` | `redis_up == 0` | `1m` |
-| `HighMemoryUtilization` | `warning` | Container memory working set / limit > 85% | `5m` |
+| Alert                          | Severity   | Condition                                           | `for` |
+| ------------------------------ | ---------- | --------------------------------------------------- | ----- |
+| `StellarRpcCircuitBreakerOpen` | `critical` | `rpc_circuit_breaker_state == 2`                    | `30s` |
+| `HighSimulationErrorRate`      | `warning`  | Simulation failure rate > 5% over 5m                | `5m`  |
+| `StellarRpcHighLatency`        | `warning`  | `simulate_duration_seconds_bucket` p95 > 2s over 5m | `5m`  |
+| `RedisCacheUnavailable`        | `critical` | `redis_up == 0`                                     | `1m`  |
+| `HighMemoryUtilization`        | `warning`  | Container memory working set / limit > 85%          | `5m`  |
 
 ### Validating and Unit Testing Alerts
 
@@ -228,12 +228,12 @@ docker-compose -f docker-compose.prod.yml logs stellar-footprint-service
 
 ## Environment Variables
 
-| Variable | Default | Description |
-|---|---|---|
-| `GRAFANA_USER` | `admin` | Grafana admin username |
-| `GRAFANA_PASSWORD` | `admin` | Grafana admin password — **change in production** |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | — | OTLP HTTP collector endpoint (e.g., `http://localhost:4318`). Tracing is disabled when unset |
-| `OTEL_SERVICE_NAME` | `stellar-footprint-service` | Service name reported in OpenTelemetry trace spans |
+| Variable                      | Default                     | Description                                                                                  |
+| ----------------------------- | --------------------------- | -------------------------------------------------------------------------------------------- |
+| `GRAFANA_USER`                | `admin`                     | Grafana admin username                                                                       |
+| `GRAFANA_PASSWORD`            | `admin`                     | Grafana admin password — **change in production**                                            |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | —                           | OTLP HTTP collector endpoint (e.g., `http://localhost:4318`). Tracing is disabled when unset |
+| `OTEL_SERVICE_NAME`           | `stellar-footprint-service` | Service name reported in OpenTelemetry trace spans                                           |
 
 ---
 
@@ -256,13 +256,13 @@ When `OTEL_EXPORTER_OTLP_ENDPOINT` is unset, tracing initialization is a no-op w
 
 In addition to automatic instrumentation for Express, HTTP, and Redis (`ioredis`), the simulation pipeline records custom spans:
 
-| Span Name | Description |
-|---|---|
-| `cache.get` | Cache lookup for a simulation result |
-| `cache.set` | Cache write after a successful simulation |
-| `rpc.simulateTransaction` | Upstream Stellar RPC `simulateTransaction` call |
-| `xdr.parseFootprint` | Decoding and classifying XDR footprint entries |
-| `footprint.optimize` | Merging and deduplicating transaction footprints |
+| Span Name                 | Description                                      |
+| ------------------------- | ------------------------------------------------ |
+| `cache.get`               | Cache lookup for a simulation result             |
+| `cache.set`               | Cache write after a successful simulation        |
+| `rpc.simulateTransaction` | Upstream Stellar RPC `simulateTransaction` call  |
+| `xdr.parseFootprint`      | Decoding and classifying XDR footprint entries   |
+| `footprint.optimize`      | Merging and deduplicating transaction footprints |
 
 Incoming W3C `traceparent` headers are automatically extracted by OpenTelemetry HTTP/Express instrumentation and propagated to outgoing Stellar RPC requests.
 

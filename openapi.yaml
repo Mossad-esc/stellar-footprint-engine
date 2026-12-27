@@ -10,6 +10,11 @@ info:
   license:
     name: MIT
 
+security:
+  - {}
+  - BearerAuth: []
+  - ApiKeyHeader: []
+
 servers:
   - url: /api/v1
     description: Current API version (same-origin)
@@ -752,14 +757,6 @@ paths:
             type: string
             enum: [json, markdown]
             default: json
-      parameters:
-        - name: dryRun
-          in: query
-          required: false
-          description: If true, performs a dry-run simulation locally without calling RPC
-          schema:
-            type: boolean
-            default: false
       requestBody:
         required: true
         content:
@@ -794,14 +791,6 @@ paths:
         Detects malformed XDR, passphrase mismatches, zero/empty operation lists, and
         emits warnings for non-Soroban operations or `0` sequence numbers.
       operationId: validateXdr
-      parameters:
-        - name: dryRun
-          in: query
-          required: false
-          description: If true, performs a dry-run simulation locally without calling RPC
-          schema:
-            type: boolean
-            default: false
       requestBody:
         required: true
         content:
@@ -1149,10 +1138,10 @@ paths:
                     type: string
                     enum: ["2.0"]
                   id:
-                    nullable: true
                     oneOf:
                       - type: string
                       - type: integer
+                      - type: "null"
                   error:
                     type: object
                     required: [code, message]
@@ -1464,8 +1453,7 @@ components:
               type:
                 type: string
               source:
-                type: string
-                nullable: true
+                type: [string, "null"]
               invocation:
                 $ref: "#/components/schemas/ContractInvocation"
               authEntries:
@@ -1598,11 +1586,9 @@ components:
       required: [liveUntilLedger, expiresInLedgers]
       properties:
         liveUntilLedger:
-          type: integer
-          nullable: true
+          type: [integer, "null"]
         expiresInLedgers:
-          type: integer
-          nullable: true
+          type: [integer, "null"]
           description: TTL ledger minus simulation latestLedger; negative values indicate archival
         requiresExtension:
           type: boolean
@@ -1691,14 +1677,11 @@ components:
           type: string
           enum: [payment, admin]
         thresholdRequired:
-          type: integer
-          nullable: true
+          type: [integer, "null"]
         totalWeight:
-          type: integer
-          nullable: true
+          type: [integer, "null"]
         isSufficient:
-          type: boolean
-          nullable: true
+          type: [boolean, "null"]
         signers:
           type: array
           items:
@@ -1707,8 +1690,7 @@ components:
               publicKey:
                 type: string
               weight:
-                type: integer
-                nullable: true
+                type: [integer, "null"]
 
     ResourceCost:
       type: object
@@ -1909,7 +1891,8 @@ components:
     CostBreakdownResponse:
       type: object
       description: Detailed breakdown of Soroban resource fees
-      required: [baseFee, resourceFee, inclusionFee, totalStroops, totalXlm, breakdown]
+      required:
+        [baseFee, resourceFee, inclusionFee, totalStroops, totalXlm, breakdown]
       properties:
         baseFee:
           type: string
@@ -2060,7 +2043,15 @@ components:
           type: boolean
         data:
           type: object
-          required: [contractId, liveUntilLedger, remainingLedgers, estimatedExpirationDate, currentLedger, network]
+          required:
+            [
+              contractId,
+              liveUntilLedger,
+              remainingLedgers,
+              estimatedExpirationDate,
+              currentLedger,
+              network,
+            ]
           properties:
             contractId:
               type: string
@@ -2069,9 +2060,8 @@ components:
             remainingLedgers:
               type: integer
             estimatedExpirationDate:
-              type: string
+              type: [string, "null"]
               format: date-time
-              nullable: true
             currentLedger:
               type: integer
             network:

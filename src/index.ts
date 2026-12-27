@@ -402,13 +402,12 @@ app.use((req, res, next) => {
   res.writeHead = function (
     ...args: Parameters<typeof res.writeHead>
   ): Response {
-    const result = originalWriteHead(...args);
     if (isEventStreamResponse(res)) {
       res.removeHeader("Content-Encoding");
     } else if (res.getHeader("Content-Encoding")) {
       appendVary(res, "Accept-Encoding");
     }
-    return result;
+    return originalWriteHead(...args);
   } as typeof res.writeHead;
   gzipCompression(req, res, next);
 });
@@ -420,11 +419,7 @@ app.use((req, res, next) => {
 const BATCH_BODY_LIMIT = "2mb";
 const DEFAULT_BODY_LIMIT = "250kb";
 
-const captureRawBody = (
-  req: Request,
-  _res: Response,
-  buf: Buffer,
-): void => {
+const captureRawBody = (req: Request, _res: Response, buf: Buffer): void => {
   (req as Request & { rawBody?: Buffer }).rawBody = buf;
 };
 

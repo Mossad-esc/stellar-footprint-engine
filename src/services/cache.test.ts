@@ -65,7 +65,6 @@ describe("LruMemoryCache", () => {
 
 describe("async CacheService (in-memory backend)", () => {
   let getCache: () => import("./cache").CacheService;
-  let setCache: (c: import("./cache").CacheService) => void;
 
   beforeEach(() => {
     delete process.env.REDIS_URL;
@@ -89,7 +88,6 @@ describe("async CacheService (in-memory backend)", () => {
     jest.mock("ioredis");
     const mod = require("./cache");
     getCache = mod.getCache;
-    setCache = mod.setCache;
   });
 
   it("flush() clears all entries", async () => {
@@ -197,7 +195,7 @@ function makeFakeRedisClient() {
   const sets = new Map<string, Set<string>>();
   const client = Object.assign(new EventEmitter(), {
     status: "connecting",
-    get: jest.fn(async (k: string) => (store.has(k) ? store.get(k)! : null)),
+    get: jest.fn(async (k: string) => store.get(k) ?? null),
     set: jest.fn(async (k: string, v: string) => {
       store.set(k, v);
       return "OK";

@@ -39,7 +39,7 @@ To protect against replay attacks, reject requests whose timestamp (`t`) is too 
 ## JavaScript (Node.js) Example
 
 ```js
-const crypto = require('crypto');
+const crypto = require("crypto");
 
 const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET;
 const TOLERANCE_SECONDS = 300;
@@ -55,8 +55,8 @@ function verifyWebhookSignature(rawBody, signatureHeader) {
 
   // Parse "t=<timestamp>,v1=<signature>"
   const parts = {};
-  for (const segment of signatureHeader.split(',')) {
-    const idx = segment.indexOf('=');
+  for (const segment of signatureHeader.split(",")) {
+    const idx = segment.indexOf("=");
     if (idx === -1) continue;
     const key = segment.slice(0, idx).trim();
     const value = segment.slice(idx + 1).trim();
@@ -76,13 +76,13 @@ function verifyWebhookSignature(rawBody, signatureHeader) {
   // Recompute the expected signature.
   const signedPayload = `${timestamp}.${rawBody}`;
   const expectedSignature = crypto
-    .createHmac('sha256', WEBHOOK_SECRET)
-    .update(signedPayload, 'utf8')
-    .digest('hex');
+    .createHmac("sha256", WEBHOOK_SECRET)
+    .update(signedPayload, "utf8")
+    .digest("hex");
 
   // Constant-time comparison.
-  const expected = Buffer.from(expectedSignature, 'utf8');
-  const provided = Buffer.from(providedSignature, 'utf8');
+  const expected = Buffer.from(expectedSignature, "utf8");
+  const provided = Buffer.from(providedSignature, "utf8");
   if (expected.length !== provided.length) return false;
   return crypto.timingSafeEqual(expected, provided);
 }

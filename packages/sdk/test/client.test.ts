@@ -9,7 +9,11 @@ interface MockCall {
 }
 
 function createMockFetch(
-  handler: (url: string, init?: RequestInit, callIndex?: number) => Response | Promise<Response>,
+  handler: (
+    url: string,
+    init?: RequestInit,
+    callIndex?: number,
+  ) => Response | Promise<Response>,
 ) {
   const calls: MockCall[] = [];
   const fetchMock: typeof globalThis.fetch = async (input, init) => {
@@ -38,7 +42,10 @@ function jsonResponse(
 describe("StellarFootprintClient", () => {
   it("normalizes baseURL and forwards apiKey header", async () => {
     const { fetchMock, calls } = createMockFetch(() =>
-      jsonResponse({ success: true, cost: { cpuInsns: "100", memBytes: "50" } }),
+      jsonResponse({
+        success: true,
+        cost: { cpuInsns: "100", memBytes: "50" },
+      }),
     );
 
     const client = new StellarFootprintClient({
@@ -103,7 +110,11 @@ describe("StellarFootprintClient", () => {
     );
 
     const client = new StellarFootprintClient({ fetch: fetchMock });
-    const fee = await client.estimateFee("AAAA", { network: "mainnet" });
+    const fee = await client.estimateFee("AAAA", {
+      network: "mainnet",
+      cpuInsns: "100",
+      memBytes: "50",
+    });
 
     assert.equal(fee.totalFee, "500");
     assert.equal(calls[0].url, "http://localhost:3000/api/v1/estimate-fee");
@@ -142,7 +153,7 @@ describe("StellarFootprintClient", () => {
       { format: "markdown" },
     );
 
-    assert.ok(diff.added);
+    assert.ok((diff as unknown as { added: unknown }).added);
     assert.equal(
       calls[0].url,
       "http://localhost:3000/api/v1/footprint/diff?format=markdown",

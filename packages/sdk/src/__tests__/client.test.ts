@@ -5,10 +5,7 @@ const BASE_URL = "http://localhost:3000/api/v1";
 
 function mockFetch(status: number, body: unknown) {
   const calls: Array<{ url: string; init: RequestInit }> = [];
-  const fetchImpl = (async (
-    input: RequestInfo | URL,
-    init?: RequestInit,
-  ) => {
+  const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
     calls.push({ url: String(input), init: init ?? {} });
     return new Response(JSON.stringify(body), {
       status,
@@ -270,7 +267,10 @@ describe("StellarFootprintClient REST endpoints (#336)", () => {
       fetch: fetchImpl,
     });
 
-    const txs: DependentTx[] = [{ xdr: "AAAA" }, { xdr: "BBBB", dependsOn: [0] }];
+    const txs: DependentTx[] = [
+      { xdr: "AAAA" },
+      { xdr: "BBBB", dependsOn: [0] },
+    ];
     const res = await client.simulateBatchDag(txs, { network: "testnet" });
     expect(calls[0].init.method).toBe("POST");
     expect(calls[0].url).toBe(`${BASE_URL}/simulate/batch/dag`);

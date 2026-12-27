@@ -219,7 +219,12 @@
             "url": {
               "raw": "{{baseUrl}}/simulate/jobs/00000000-0000-0000-0000-000000000000/retry",
               "host": ["{{baseUrl}}"],
-              "path": ["simulate", "jobs", "00000000-0000-0000-0000-000000000000", "retry"]
+              "path": [
+                "simulate",
+                "jobs",
+                "00000000-0000-0000-0000-000000000000",
+                "retry"
+              ]
             }
           },
           "response": []

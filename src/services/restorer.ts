@@ -2,11 +2,11 @@ import * as StellarSdk from "@stellar/stellar-sdk";
 
 import { Network, getNetworkConfig, getRpcServer } from "../config/stellar";
 import { HTTP_STATUS } from "../constants";
-import { AppError } from "../utils/AppError";
-import { sanitizeRpcError } from "../utils/rpcErrorSanitizer";
-import { withRetry } from "../utils/retry";
-import { rpcCircuitBreaker } from "../utils/circuitBreaker";
 import { fetchRecommendedInclusionFee } from "./feeEstimator";
+import { AppError } from "../utils/AppError";
+import { rpcCircuitBreaker } from "../utils/circuitBreaker";
+import { withRetry } from "../utils/retry";
+import { sanitizeRpcError } from "../utils/rpcErrorSanitizer";
 
 export interface RestoreResult {
   needsRestore: boolean;
@@ -71,7 +71,9 @@ export async function buildRestoreTransaction(
   // Use the public simulateTransaction method (not the private _simulateTransaction),
   // wrapped with retry and the per-network circuit breaker.
   const response = await withRetry(() =>
-    rpcCircuitBreaker.call(() => server.simulateTransaction(inner)),
+    rpcCircuitBreaker
+      .get(network)
+      .call(() => server.simulateTransaction(inner)),
   );
   const preamble = getRestorePreamble(response);
 
@@ -89,7 +91,7 @@ export async function buildRestoreTransaction(
     "innerTransaction" in tx ? tx.innerTransaction.source : tx.source;
   const baseAccountId = resolveBaseAccountId(sourceAccount);
   const account = await withRetry(() =>
-    rpcCircuitBreaker.call(() => server.getAccount(baseAccountId)),
+    rpcCircuitBreaker.get(network).call(() => server.getAccount(baseAccountId)),
   );
   // Fetch the live recommended inclusion fee (p50) instead of hardcoding BASE_FEE.
   const inclusionFee = await fetchRecommendedInclusionFee(network);

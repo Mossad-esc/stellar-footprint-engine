@@ -86,7 +86,7 @@ Looking for a place to start?
 
 1. Browse open GitHub issues with the **`good first issue`** or **`documentation`** label.
 2. Check the [GitHub Issues](https://github.com/Mossad-esc/stellar-footprint-engine/issues) for curated starter ideas across API endpoints, docs, tests, and developer experience.
-3. Leave a short comment on the issue (e.g., *"I'd like to work on this!"*) so maintainers and other contributors know it's claimed.
+3. Leave a short comment on the issue (e.g., _"I'd like to work on this!"_) so maintainers and other contributors know it's claimed.
 
 ---
 
@@ -102,15 +102,15 @@ git checkout -b <prefix>/<short-description>
 
 Husky's pre-commit hook validates branch names automatically. Your branch **must** start with one of these prefixes:
 
-| Prefix | When to Use | Example |
-|---|---|---|
-| `feature/` | New functionality or endpoints | `feature/batch-dry-run` |
-| `fix/` | Bug fixes | `fix/cache-ttl-parsing` |
-| `docs/` | Documentation and guides | `docs/onboarding-guide` |
+| Prefix      | When to Use                                | Example                  |
+| ----------- | ------------------------------------------ | ------------------------ |
+| `feature/`  | New functionality or endpoints             | `feature/batch-dry-run`  |
+| `fix/`      | Bug fixes                                  | `fix/cache-ttl-parsing`  |
+| `docs/`     | Documentation and guides                   | `docs/onboarding-guide`  |
 | `refactor/` | Code restructuring without behavior change | `refactor/fee-estimator` |
-| `chore/` | Maintenance, dependencies, tooling | `chore/update-eslint` |
-| `hotfix/` | Urgent production fixes | `hotfix/rpc-timeout` |
-| `release/` | Release preparation | `release/v1.4.0` |
+| `chore/`    | Maintenance, dependencies, tooling         | `chore/update-eslint`    |
+| `hotfix/`   | Urgent production fixes                    | `hotfix/rpc-timeout`     |
+| `release/`  | Release preparation                        | `release/v1.4.0`         |
 
 > [!TIP]
 > Never commit directly to `main`, `develop`, or `live`. Husky's pre-push hook blocks direct pushes to protected branches.
@@ -196,17 +196,17 @@ This repository uses [Conventional Commits](https://www.conventionalcommits.org/
 
 Every commit **must** include one of these scopes:
 
-| Scope | Area |
-|---|---|
-| `api` | API endpoints, routes, and controllers |
-| `services` | Business logic and service layer |
+| Scope        | Area                                                       |
+| ------------ | ---------------------------------------------------------- |
+| `api`        | API endpoints, routes, and controllers                     |
+| `services`   | Business logic and service layer                           |
 | `middleware` | Express middleware (auth, logging, caching, rate limiting) |
-| `config` | Configuration and environment setup |
-| `utils` | Utility functions and helpers |
-| `docs` | Documentation, ADRs, and guides |
-| `infra` | Infrastructure, Docker, Kubernetes, CI |
-| `tests` | Test suite and test fixtures |
-| `dx` | Developer experience (tooling, build, linting) |
+| `config`     | Configuration and environment setup                        |
+| `utils`      | Utility functions and helpers                              |
+| `docs`       | Documentation, ADRs, and guides                            |
+| `infra`      | Infrastructure, Docker, Kubernetes, CI                     |
+| `tests`      | Test suite and test fixtures                               |
+| `dx`         | Developer experience (tooling, build, linting)             |
 
 ### Examples
 
@@ -292,6 +292,7 @@ If `nvm` is not installed, download Node 22 LTS from [nodejs.org](https://nodejs
 **Symptom:** Integration tests or local caching throw `ECONNREFUSED` when connecting to Redis.
 
 **Solution:**
+
 - **Running integration tests:** Start the test Redis container first:
   ```bash
   docker compose -f docker-compose.test.yml up -d
@@ -303,6 +304,7 @@ If `nvm` is not installed, download Node 22 LTS from [nodejs.org](https://nodejs
 **Symptom:** Running `docker compose -f docker-compose.test.yml up -d` fails on Linux with a socket permission error.
 
 **Solution:**
+
 1. Ensure the Docker daemon is running:
    ```bash
    sudo systemctl start docker

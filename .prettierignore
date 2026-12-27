@@ -1,0 +1,6 @@
+node_modules/
+dist/
+coverage/
+.test-dist/
+pnpm-lock.yaml
+charts/stellar-footprint-service/templates/

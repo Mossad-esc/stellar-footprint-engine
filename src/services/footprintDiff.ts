@@ -1,27 +1,18 @@
 import * as StellarSdk from "@stellar/stellar-sdk";
 
-import {
-  type FootprintDiffResult,
-  type FootprintInput,
-} from "../types";
+import { type FootprintDiffResult, type FootprintInput } from "../types";
 import { parseFootprintEntries } from "./footprintParser";
 
 export type { FootprintDiffResult, FootprintInput } from "../types";
-/**
- * A footprint input for comparison
- */
-export interface FootprintInput {
-  readOnly: string[];
-  readWrite: string[];
-}
 
-/** Canonical base64: decode then re-encode to normalise padding variants. */
+/** Canonical base64: normalise whitespace and trailing `=` padding. */
 function canonicalBase64(xdr: string): string {
-  try {
-    return Buffer.from(xdr, "base64").toString("base64");
-  } catch {
-    return xdr;
+  let stripped = xdr.trim();
+  while (stripped.endsWith("=")) {
+    stripped = stripped.slice(0, -1);
   }
+  const pad = (4 - (stripped.length % 4)) % 4;
+  return stripped + "=".repeat(pad);
 }
 
 /** Deduplicate an array by canonical base64 key while preserving order. */
@@ -36,37 +27,6 @@ function deduplicateKeys(keys: string[]): string[] {
     }
   }
   return result;
-}
-
-/**
- * Result of comparing two footprints
- */
-export interface FootprintDiffResult {
-  /** Entries added in the 'after' footprint */
-  added: {
-    readOnly: string[];
-    readWrite: string[];
-  };
-  /** Entries removed in the 'after' footprint (present in 'before' but not in 'after') */
-  removed: {
-    readOnly: string[];
-    readWrite: string[];
-  };
-  /** Entries unchanged between before and after */
-  unchanged: {
-    readOnly: string[];
-    readWrite: string[];
-  };
-  /**
-   * Keys that moved between readOnly and readWrite (RO↔RW transitions).
-   * Keeping added/removed/unchanged backward-compatible; this field captures
-   * access-mode upgrades/downgrades as structured JSON.
-   */
-  modified: Array<{
-    xdr: string;
-    from: "readOnly" | "readWrite";
-    to: "readOnly" | "readWrite";
-  }>;
 }
 
 /**

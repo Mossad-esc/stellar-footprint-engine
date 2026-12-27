@@ -4,29 +4,28 @@ Unit tests for StellarFootprintClient (synchronous).
 All HTTP calls are intercepted with respx so no live service is required.
 """
 
-import hashlib
-import hmac
 import json
-import time
 
 import httpx
 import pytest
 import respx
 
 from stellar_footprint import (
-    CacheInvalidationResult,
-    ContractCacheInvalidationResult,
     FootprintInput,
     Network,
-    RetrySimulationJobResult,
-    RpcEndpointStatus,
-    SimulationJob,
     StellarFootprintClient,
-    verify_webhook_signature,
 )
 from stellar_footprint.exceptions import ServiceError, StellarFootprintError
-from stellar_footprint.models import FeeEstimate, FootprintDiff, SimulationResult
-
+from stellar_footprint.models import (
+    DecodeResult,
+    DetailedFeeBreakdown,
+    FeeEstimate,
+    Footprint,
+    FootprintDiff,
+    FootprintEntry,
+    SimulationResult,
+    XdrType,
+)
 
 BASE = "http://localhost:3000"
 
@@ -207,9 +206,11 @@ def test_simulate_raises_service_error_on_failure():
         return_value=httpx.Response(400, json={"success": False, "error": "Invalid XDR"})
     )
 
-    with StellarFootprintClient(base_url=BASE) as client:
-        with pytest.raises(ServiceError) as exc_info:
-            client.simulate(xdr="BAD")
+    with (
+        StellarFootprintClient(base_url=BASE) as client,
+        pytest.raises(ServiceError) as exc_info,
+    ):
+        client.simulate(xdr="BAD")
 
     assert "Invalid XDR" in str(exc_info.value)
 
@@ -220,9 +221,11 @@ def test_simulate_raises_on_connection_error():
         side_effect=httpx.ConnectError("connection refused")
     )
 
-    with StellarFootprintClient(base_url=BASE, retries=0) as client:
-        with pytest.raises(StellarFootprintError):
-            client.simulate(xdr="AAABBB")
+    with (
+        StellarFootprintClient(base_url=BASE, retries=0) as client,
+        pytest.raises(StellarFootprintError),
+    ):
+        client.simulate(xdr="AAABBB")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -244,19 +247,6 @@ def test_estimate_fee_returns_fee_estimate():
         )
 
     assert route.called
-    sent = json.loads(route.calls[0].request.content)
-    assert sent == {
-        "cpuInsns": "1000000",
-        "memBytes": "204800",
-        "network": "testnet",
-    }
-
-    assert isinstance(fee, FeeEstimate)
-    assert fee.total_fee == "5000"
-    assert fee.fee_in_xlm == "0.0005000"
-    assert fee.breakdown is not None
-    assert fee.breakdown.write_fee == "2000"
-
     body = json.loads(route.calls[0].request.content)
     assert body == {
         "network": "testnet",
@@ -264,6 +254,12 @@ def test_estimate_fee_returns_fee_estimate():
         "memBytes": "204800",
         "operationType": "invoke",
     }
+
+    assert isinstance(fee, FeeEstimate)
+    assert fee.total_fee == "5000"
+    assert fee.fee_in_xlm == "0.0005000"
+    assert fee.breakdown is not None
+    assert fee.breakdown.write_fee == "2000"
 
 
 @respx.mock
@@ -368,13 +364,6 @@ def test_diff_returns_footprint_diff():
         "before": {"readOnly": ["AAAA"], "readWrite": ["BBBB"]},
         "after": {"readOnly": ["AAAA", "CCCC"], "readWrite": ["BBBB"]},
     }
-
-    assert route.called
-    sent_payload = json.loads(route.calls[0].request.content)
-    assert sent_payload == {
-        "before": {"readOnly": ["AAAA"], "readWrite": ["BBBB"]},
-        "after": {"readOnly": ["CCCC"], "readWrite": ["BBBB"]},
-    }
     assert isinstance(diff, FootprintDiff)
     assert diff.added is not None
     assert diff.added.read_only == ["CCCC"]
@@ -398,9 +387,9 @@ def test_decode_returns_dict():
     assert route.calls[0].request.url.params["xdr"] == "AAABBB"
     assert route.calls[0].request.url.params["type"] == "transaction"
 
-    assert isinstance(decoded, dict)
-    assert decoded["type"] == "transaction"
-    assert decoded["decoded"]["tx"]["fee"] == 100
+    assert isinstance(decoded, DecodeResult)
+    assert decoded.type == XdrType.TRANSACTION
+    assert decoded.decoded["tx"]["fee"] == 100
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -461,6 +450,8 @@ def test_etag_304_without_cache_raises():
         return_value=httpx.Response(304)
     )
 
-    with StellarFootprintClient(base_url=BASE, etag_cache=False) as client:
-        with pytest.raises(StellarFootprintError, match="304"):
-            client.simulate(xdr="AAABBB")
+    with (
+        StellarFootprintClient(base_url=BASE, etag_cache=False) as client,
+        pytest.raises(StellarFootprintError, match="304"),
+    ):
+        client.simulate(xdr="AAABBB")

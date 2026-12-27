@@ -355,3 +355,279 @@ export interface RpcEndpointStatus {
   avgLatencyMs?: number;
   circuitStatus: string;
 }
+
+export interface NetworkOption {
+  network?: Network;
+}
+
+export interface ValidateResult {
+  valid: boolean;
+  error?: string;
+  code?: string;
+  network?: Network;
+  operationCount?: number;
+  [key: string]: unknown;
+}
+
+export interface RestoreResult {
+  needsRestore: boolean;
+  restoreXdr?: string;
+  fee?: string;
+  minResourceFee?: string;
+  [key: string]: unknown;
+}
+
+export interface DryRunOperation {
+  type: string;
+  [key: string]: unknown;
+}
+
+export interface DryRunResult {
+  success: boolean;
+  dryRun: boolean;
+  network: Network;
+  operations: DryRunOperation[];
+  [key: string]: unknown;
+}
+
+export interface ContractTtlResult {
+  contractId: string;
+  network: Network;
+  liveUntilLedger: number | null;
+  currentLedger?: number;
+  expiresInLedgers?: number | null;
+  [key: string]: unknown;
+}
+
+export interface DecodeBatchItem {
+  xdr: string;
+  type?: XdrType;
+  id?: string | number;
+}
+
+export interface DecodeBatchItemResult {
+  id?: string | number;
+  success: boolean;
+  decoded?: unknown;
+  error?: string;
+}
+
+export interface DecodeBatchResult {
+  success: boolean;
+  results: DecodeBatchItemResult[];
+}
+
+export interface NetworkStatusResult {
+  network: Network;
+  latestLedger?: number;
+  protocolVersion?: number;
+  [key: string]: unknown;
+}
+
+export type AllNetworkStatusResult = Partial<
+  Record<Network, NetworkStatusResult>
+>;
+
+export interface SupportedNetworksResult {
+  networks: Network[];
+  [key: string]: unknown;
+}
+
+export interface SimulateHistoryOptions {
+  limit?: number;
+  offset?: number;
+  status?: string;
+}
+
+export interface SimulateHistoryEntry {
+  id?: string;
+  xdr?: string;
+  network?: Network;
+  success: boolean;
+  simulatedAt: string;
+  [key: string]: unknown;
+}
+
+export interface SimulateHistoryResult {
+  entries: SimulateHistoryEntry[];
+  total?: number;
+  [key: string]: unknown;
+}
+
+export interface HealthStatus {
+  status: string;
+  timestamp?: string;
+  [key: string]: unknown;
+}
+
+export interface ReadinessStatus {
+  status: string;
+  checks?: Record<string, unknown>;
+  timestamp?: string;
+  [key: string]: unknown;
+}
+
+export interface DependentTx {
+  xdr: string;
+  dependsOn?: number[];
+}
+
+export interface DependentBatchItem extends SimulateResult {
+  index: number;
+  tier?: number;
+}
+
+export interface DependentBatchExecutionTier {
+  tier: number;
+  indices: number[];
+}
+
+export interface DependentBatchResult {
+  results: DependentBatchItem[];
+  tiers?: DependentBatchExecutionTier[];
+  [key: string]: unknown;
+}
+
+export interface JsonRpcRequest {
+  jsonrpc: "2.0";
+  id: string | number;
+  method: string;
+  params?: unknown;
+}
+
+export interface JsonRpcResponse {
+  jsonrpc: "2.0";
+  id: string | number | null;
+  result?: unknown;
+  error?: {
+    code: number;
+    message: string;
+    data?: unknown;
+  };
+}
+
+export interface BatchStreamOptions {
+  network?: Network;
+  signal?: AbortSignal;
+}
+
+export interface BatchStreamProgressData {
+  completed: number;
+  total: number;
+  [key: string]: unknown;
+}
+
+export interface BatchStreamResultData extends SimulateResult {
+  index: number;
+}
+
+export interface BatchStreamCompleteData {
+  total: number;
+  succeeded?: number;
+  failed?: number;
+  [key: string]: unknown;
+}
+
+export interface BatchStreamProgressEvent {
+  type: "progress";
+  data: BatchStreamProgressData;
+}
+
+export interface BatchStreamResultEvent {
+  type: "result";
+  data: BatchStreamResultData;
+}
+
+export interface BatchStreamCompleteEvent {
+  type: "complete";
+  data: BatchStreamCompleteData;
+}
+
+export type BatchStreamEvent =
+  | BatchStreamProgressEvent
+  | BatchStreamResultEvent
+  | BatchStreamCompleteEvent
+  | { type: string; data: unknown };
+
+export type WsChannel = "network_status";
+
+export interface WsLike {
+  readyState: number;
+  send(data: string): void;
+  close(code?: number, reason?: string): void;
+  ping?(): void;
+  on?(event: string, listener: (...args: unknown[]) => void): void;
+  addEventListener?(
+    event: string,
+    listener: (...args: unknown[]) => void,
+  ): void;
+  removeEventListener?(
+    event: string,
+    listener: (...args: unknown[]) => void,
+  ): void;
+  onopen?: ((event: unknown) => void) | null;
+  onmessage?: ((event: { data: unknown }) => void) | null;
+  onerror?: ((event: unknown) => void) | null;
+  onclose?: ((event: { code?: number; reason?: string }) => void) | null;
+}
+
+export type WsConstructor = new (
+  url: string,
+  optionsOrProtocols?: string | string[] | Record<string, unknown>,
+  options?: Record<string, unknown>,
+) => WsLike;
+
+export interface WsClientConfig {
+  url?: string;
+  apiKey?: string;
+  token?: string;
+  headers?: Record<string, string>;
+  WebSocket?: WsConstructor;
+  requestTimeoutMs?: number;
+  reconnect?: boolean;
+  reconnectDelayMs?: number;
+  maxReconnectDelayMs?: number;
+  maxReconnectAttempts?: number;
+  heartbeatIntervalMs?: number;
+}
+
+export interface WsSubscribedMessage {
+  type: "subscribed";
+  channel: WsChannel;
+}
+
+export interface WsUnsubscribedMessage {
+  type: "unsubscribed";
+  channel: WsChannel;
+}
+
+export interface WsSimulationResultMessage extends SimulateResult {
+  type: "simulation_result";
+  id?: string | number;
+}
+
+export interface WsSimulationErrorMessage {
+  type: "simulation_error";
+  code?: string;
+  error: string;
+  id?: string | number;
+}
+
+export interface WsNetworkStatusMessage extends NetworkStatusResult {
+  type: "network_status";
+}
+
+export interface WsErrorMessage {
+  type: "error";
+  message: string;
+  code?: string;
+  id?: string | number;
+}
+
+export type WsServerMessage =
+  | WsSubscribedMessage
+  | WsUnsubscribedMessage
+  | WsSimulationResultMessage
+  | WsSimulationErrorMessage
+  | WsNetworkStatusMessage
+  | WsErrorMessage;

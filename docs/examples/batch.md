@@ -6,18 +6,15 @@ The `POST /api/v1/simulate/batch` endpoint simulates multiple transactions in a 
 
 ```json
 {
-  "transactions": [
-    { "xdr": "AAAAAgAAAAC..." },
-    { "xdr": "AAAAAgAAAAD..." }
-  ],
+  "transactions": [{ "xdr": "AAAAAgAAAAC..." }, { "xdr": "AAAAAgAAAAD..." }],
   "network": "testnet"
 }
 ```
 
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `transactions` | array | ✅ | Array of `{ xdr }` objects (max 100) |
-| `network` | string | ❌ | `"testnet"` or `"mainnet"` (default: `"testnet"`) |
+| Field          | Type   | Required | Description                                       |
+| -------------- | ------ | -------- | ------------------------------------------------- |
+| `transactions` | array  | ✅       | Array of `{ xdr }` objects (max 100)              |
+| `network`      | string | ❌       | `"testnet"` or `"mainnet"` (default: `"testnet"`) |
 
 ## Response Format
 
@@ -103,16 +100,14 @@ async function simulateBatch(xdrList, network = "testnet") {
 }
 
 // Usage
-const xdrList = [
-  "AAAAAgAAAAC...",
-  "AAAAAgAAAAD...",
-  "AAAAAgAAAAE...",
-];
+const xdrList = ["AAAAAgAAAAC...", "AAAAAgAAAAD...", "AAAAAgAAAAE..."];
 
 simulateBatch(xdrList).then((results) => {
   for (const r of results) {
     if (r.success) {
-      console.log(`[${r.index}] readOnly: ${r.footprint.readOnly.length}, readWrite: ${r.footprint.readWrite.length}`);
+      console.log(
+        `[${r.index}] readOnly: ${r.footprint.readOnly.length}, readWrite: ${r.footprint.readWrite.length}`,
+      );
     }
   }
 });

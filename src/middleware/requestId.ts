@@ -8,9 +8,7 @@ function extractValidRequestId(
   headerValue: string | string[] | undefined,
 ): string | undefined {
   if (typeof headerValue === "string") {
-    return VALID_REQUEST_ID_PATTERN.test(headerValue)
-      ? headerValue
-      : undefined;
+    return VALID_REQUEST_ID_PATTERN.test(headerValue) ? headerValue : undefined;
   }
 
   if (Array.isArray(headerValue) && headerValue.length === 1) {

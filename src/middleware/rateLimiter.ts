@@ -2,6 +2,7 @@ import type { NextFunction, Request, Response } from "express";
 
 import metrics from "./metrics";
 import { ErrorCode } from "../constants";
+import { redisClient } from "../services/cache";
 import { logger } from "../utils/logger";
 
 /**
@@ -106,6 +107,7 @@ export class InMemoryTokenBucketStore implements TokenBucketStore {
       allowed = true;
     }
 
+    this.buckets.set(key, bucket);
     return buildResult(allowed, bucket.tokens, config, nowMs, cost);
   }
 }
@@ -155,11 +157,9 @@ function resolveRedis(): RedisLike | null {
     return cachedRedis;
   }
   try {
-    const candidate = getRedisClient();
+    const candidate = redisClient as unknown as RedisLike | null | undefined;
     cachedRedis =
-      candidate && typeof candidate.eval === "function"
-        ? (candidate as unknown as RedisLike)
-        : null;
+      candidate && typeof candidate.eval === "function" ? candidate : null;
   } catch {
     cachedRedis = null;
   }
@@ -180,6 +180,12 @@ function warnFallbackOnce(reason: string): void {
 /** Test hook: override the resolved Redis client (pass null to force fallback). */
 export function __setRedisClientForTests(client: RedisLike | null): void {
   cachedRedis = client;
+  fallbackWarned = false;
+}
+
+/** Test hook: reset the cached Redis client to uninitialized state. */
+export function __resetRedisClientForTests(): void {
+  cachedRedis = undefined;
   fallbackWarned = false;
 }
 
@@ -254,27 +260,7 @@ function consumeMemory(
   nowMs: number,
   cost: number,
 ): TokenBucketResult {
-  const { capacity, refillRatePerSec } = config;
-  let bucket = memoryBuckets.get(key);
-  if (!bucket) {
-    bucket = { tokens: capacity, lastMs: nowMs };
-    memoryBuckets.set(key, bucket);
-  }
-
-  const elapsedMs = Math.max(0, nowMs - bucket.lastMs);
-  bucket.tokens = Math.min(
-    capacity,
-    bucket.tokens + (elapsedMs / 1000) * refillRatePerSec,
-  );
-  bucket.lastMs = nowMs;
-
-  let allowed = false;
-  if (bucket.tokens >= cost) {
-    bucket.tokens -= cost;
-    allowed = true;
-  }
-
-  return buildResult(allowed, bucket.tokens, config, nowMs, cost);
+  return memoryBuckets.consume(key, config, nowMs, cost);
 }
 
 // ---------------------------------------------------------------------------
@@ -371,7 +357,7 @@ export async function consumeToken(
     }
   } else {
     warnFallbackOnce("no Redis client configured");
-    rateLimiterFallbackTotal.inc({ reason: "no_redis_client" });
+    metrics.recordRateLimiterFallback?.();
   }
   return consumeMemory(key, config, nowMs, cost);
 }
@@ -487,42 +473,19 @@ export const feeRateLimiter = createTokenBucketLimiter({
 });
 
 // Issue #292 — rate limiter for the webhook job retry route (10 retries per minute per IP)
-const RETRY_RATE_LIMIT_MAX = 10;
-
-export const retryRateLimiter = rateLimit({
-  windowMs: RATE_LIMIT_WINDOW_MS,
-  max: RETRY_RATE_LIMIT_MAX,
-  standardHeaders: true,
-  legacyHeaders: true,
-  handler: (_req, res) => {
-    const retryAfter = Math.ceil(RATE_LIMIT_WINDOW_MS / 1000);
-    res.setHeader("Retry-After", retryAfter);
-    res.status(429).json({
-      success: false,
-      error: "Too Many Requests",
-      code: ErrorCode.RATE_LIMIT_EXCEEDED,
-      message: `Rate limit exceeded. Try again in ${retryAfter} seconds.`,
-      retryAfter,
-    });
-  },
+export const retryRateLimiter = createTokenBucketLimiter({
+  capacity: envInt("RATE_LIMIT_RETRY_CAPACITY", 10),
+  refillRatePerSec: envFloat("RATE_LIMIT_RETRY_REFILL_RATE_PER_SEC", 10 / 60),
+  keyPrefix: "ratelimit:tb:retry",
 });
 
-export const rpcRateLimiter = rateLimit({
-  windowMs: RATE_LIMIT_WINDOW_MS,
-  max: RATE_LIMIT_MAX,
-  standardHeaders: true,
-  legacyHeaders: true,
-  handler: (req, res) => {
-    const retryAfter = Math.ceil(RATE_LIMIT_WINDOW_MS / 1000);
-    res.setHeader("Retry-After", retryAfter);
-    res.status(429).json({
-      success: false,
-      error: "Too Many Requests",
-      code: ErrorCode.RATE_LIMIT_EXCEEDED,
-      message: `Rate limit exceeded. Try again in ${retryAfter} seconds.`,
-      retryAfter,
-    });
-  },
+export const rpcRateLimiter = createTokenBucketLimiter({
+  capacity: envInt("RATE_LIMIT_RPC_CAPACITY", DEFAULT_CAPACITY),
+  refillRatePerSec: envFloat(
+    "RATE_LIMIT_RPC_REFILL_RATE_PER_SEC",
+    DEFAULT_REFILL_RATE,
+  ),
+  keyPrefix: "ratelimit:tb:rpc",
 });
 /**
  * requireScope — middleware that checks for a required API scope header.

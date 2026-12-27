@@ -4,29 +4,34 @@ import { logger } from "../utils/logger";
 
 // Helper: validate a comma-separated list of URLs
 function rpcUrlSchema() {
-  return z
-    .string()
-    .refine(
-      (val) => {
-        const parts = val.split(/[,;\s]+/).map((s) => s.trim()).filter(Boolean);
-        if (parts.length === 0) return false;
-        return parts.every((part) => {
-          try {
-            const u = new URL(part);
-            return u.protocol === "http:" || u.protocol === "https:";
-          } catch {
-            return false;
-          }
-        });
-      },
-      { message: "Must be a valid URL or comma-separated list of valid URLs" },
-    );
+  return z.string().refine(
+    (val) => {
+      const parts = val
+        .split(/[,;\s]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (parts.length === 0) return false;
+      return parts.every((part) => {
+        try {
+          const u = new URL(part);
+          return u.protocol === "http:" || u.protocol === "https:";
+        } catch {
+          return false;
+        }
+      });
+    },
+    { message: "Must be a valid URL or comma-separated list of valid URLs" },
+  );
 }
 
 export const EnvSchema = z.object({
   MAINNET_RPC_URL: rpcUrlSchema().optional(),
-  TESTNET_RPC_URL: rpcUrlSchema().default("https://soroban-testnet.stellar.org"),
-  FUTURENET_RPC_URL: rpcUrlSchema().default("https://rpc-futurenet.stellar.org:443"),
+  TESTNET_RPC_URL: rpcUrlSchema().default(
+    "https://soroban-testnet.stellar.org",
+  ),
+  FUTURENET_RPC_URL: rpcUrlSchema().default(
+    "https://rpc-futurenet.stellar.org:443",
+  ),
   MAINNET_SECRET_KEY: z.string().default(""),
   TESTNET_SECRET_KEY: z.string().default(""),
   FUTURENET_SECRET_KEY: z.string().default(""),
@@ -94,7 +99,7 @@ export const EnvSchema = z.object({
   ALLOW_HTTP: z
     .enum(["true", "false"])
     .optional()
-    .transform((value) => value === undefined ? undefined : value === "true"),
+    .transform((value) => (value === undefined ? undefined : value === "true")),
   WEBHOOK_SECRET: z.string().optional(),
   HEDGE_DELAY_MS: z.coerce.number().int().positive().optional(),
   CACHE_SWR_MS: z.coerce.number().int().nonnegative().optional(),
@@ -139,11 +144,15 @@ function escapeRegExp(value: string): string {
  */
 export function compileOriginPattern(pattern: string): RegExp {
   // Require at least a base domain for wildcards (prevent bare https://*)
-  if (!pattern.includes(".") || pattern === "https://*" || pattern === "http://*") {
+  if (
+    !pattern.includes(".") ||
+    pattern === "https://*" ||
+    pattern === "http://*"
+  ) {
     throw new Error("Wildcard pattern must include a base domain");
   }
   const wildcardToken = "\u0000WILDCARD\u0000";
-  const withToken = pattern.replaceAll("*", wildcardToken);
+  const withToken = pattern.split("*").join(wildcardToken);
   const escaped = escapeRegExp(withToken).replace(
     escapeRegExp(wildcardToken),
     "[a-z0-9](?:[a-z0-9-]*[a-z0-9])?",

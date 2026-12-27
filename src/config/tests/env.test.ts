@@ -1,3 +1,4 @@
+import { logger } from "../../utils/logger";
 import {
   EnvSchema,
   compileOriginPattern,
@@ -7,7 +8,6 @@ import {
   resolveAllowCacheFallback,
   parseApiKeysConfig,
 } from "../env";
-import { logger } from "../../utils/logger";
 
 describe("env config", () => {
   afterEach(() => {
@@ -153,11 +153,9 @@ describe("env config", () => {
       const errorSpy = jest
         .spyOn(logger, "error")
         .mockImplementation(() => logger);
-      const exitSpy = jest
-        .spyOn(process, "exit")
-        .mockImplementation((() => {
-          throw new Error("process.exit");
-        }) as never);
+      const exitSpy = jest.spyOn(process, "exit").mockImplementation((() => {
+        throw new Error("process.exit");
+      }) as never);
 
       expect(() =>
         validateEnv({ NODE_ENV: "production", PORT: "bad" }),
@@ -174,12 +172,18 @@ describe("env config", () => {
     it("returns explicit ALLOW_CACHE_FALLBACK when set", () => {
       expect(
         resolveAllowCacheFallback(
-          EnvSchema.parse({ NODE_ENV: "production", ALLOW_CACHE_FALLBACK: "true" }),
+          EnvSchema.parse({
+            NODE_ENV: "production",
+            ALLOW_CACHE_FALLBACK: "true",
+          }),
         ),
       ).toBe(true);
       expect(
         resolveAllowCacheFallback(
-          EnvSchema.parse({ NODE_ENV: "development", ALLOW_CACHE_FALLBACK: "false" }),
+          EnvSchema.parse({
+            NODE_ENV: "development",
+            ALLOW_CACHE_FALLBACK: "false",
+          }),
         ),
       ).toBe(false);
     });
