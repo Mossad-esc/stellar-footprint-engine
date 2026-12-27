@@ -27,14 +27,23 @@ from typing import Any, cast
 import httpx
 from typing_extensions import Self
 
-from ._base import build_headers, normalize_base_url
+from ._base import (
+    DEFAULT_RETRIES,
+    DEFAULT_RETRY_DELAY,
+    build_estimate_fee_payload,
+    build_headers,
+    normalize_base_url,
+)
 from ._sse import SseFrameParser
 from .exceptions import ServiceError, StellarFootprintError
 from .models import (
     BatchStreamEvent,
     CacheInvalidationResult,
     ContractCacheInvalidationResult,
+    DecodeResult,
+    DetailedFeeBreakdown,
     FeeEstimate,
+    Footprint,
     FootprintDiff,
     FootprintInput,
     HealthStatus,
@@ -78,6 +87,8 @@ class AsyncStellarFootprintClient:
         api_key: str | None = None,
         network: Network = Network.TESTNET,
         timeout: float = 30.0,
+        retries: int = DEFAULT_RETRIES,
+        retry_delay: float = DEFAULT_RETRY_DELAY,
         etag_cache: bool = True,
         admin_key: str | None = None,
         bearer_token: str | None = None,
@@ -90,6 +101,8 @@ class AsyncStellarFootprintClient:
         self._bearer_token = bearer_token
         self._request_id = request_id
         self._locale = locale
+        self._retries = retries
+        self._retry_delay = retry_delay
         self.network = network
         self._etag_cache: dict[str, dict[str, Any]] | None = (
             {} if etag_cache else None
@@ -190,23 +203,32 @@ class AsyncStellarFootprintClient:
         mem_bytes: str | None = None,
         network: Network | None = None,
         operation_type: str | None = None,
+        footprint: Footprint | dict[str, Any] | None = None,
+        xdr: str | None = None,
+        extend_to: int | None = None,
+        idempotency_key: str | None = None,
         request_id: str | None = None,
         locale: str | None = None,
     ) -> FeeEstimate:
         """
         Request a fee estimate from the service.
         """
-        payload: dict[str, Any] = {
-            "cpuInsns": cpu_insns,
-            "memBytes": mem_bytes,
-            "network": (network or self.network).value,
-        }
-        if operation_type:
-            payload["operationType"] = operation_type
+        payload = build_estimate_fee_payload(
+            network=network or self.network,
+            cpu_insns=cpu_insns,
+            mem_bytes=mem_bytes,
+            operation_type=operation_type,
+            footprint=footprint,
+            xdr=xdr,
+            extend_to=extend_to,
+        )
+        headers = self._request_headers(request_id=request_id, locale=locale)
+        if idempotency_key:
+            headers = {**(headers or {}), "Idempotency-Key": idempotency_key}
         data = await self._post(
             "/api/v1/estimate-fee",
             payload,
-            headers=self._request_headers(request_id=request_id, locale=locale),
+            headers=headers,
         )
         return FeeEstimate.model_validate(data)
 
@@ -217,7 +239,7 @@ class AsyncStellarFootprintClient:
         network: Network | None = None,
         request_id: str | None = None,
         locale: str | None = None,
-    ) -> FeeEstimate:
+    ) -> DetailedFeeBreakdown:
         """
         Fetch the detailed fee/cost breakdown via the GET endpoint.
         """
@@ -228,7 +250,7 @@ class AsyncStellarFootprintClient:
             params,
             headers=self._request_headers(request_id=request_id, locale=locale),
         )
-        return FeeEstimate.model_validate(data)
+        return DetailedFeeBreakdown.model_validate(data)
 
     async def decode(
         self,
@@ -236,7 +258,7 @@ class AsyncStellarFootprintClient:
         xdr_type: str = "transaction",
         request_id: str | None = None,
         locale: str | None = None,
-    ) -> dict[str, Any]:
+    ) -> DecodeResult:
         """
         Decode an XDR string to a typed :class:`~stellar_footprint.models.DecodeResult`.
         """
@@ -246,7 +268,7 @@ class AsyncStellarFootprintClient:
             params,
             headers=self._request_headers(request_id=request_id, locale=locale),
         )
-        return cast(dict[str, Any], data)
+        return DecodeResult.model_validate(data)
 
     async def diff(
         self,
