@@ -597,17 +597,24 @@ class RedisCache implements CacheService {
   }
 
   async deleteContract(contractId: string): Promise<void> {
-    const stream = this.client.scanStream({
-      match: `*${contractId}*`,
-      count: 100,
-    });
-    const keysToDelete: string[] = [];
-    for await (const keys of stream) {
-      keysToDelete.push(...keys);
+    if (
+      "scanStream" in this.client &&
+      typeof this.client.scanStream === "function"
+    ) {
+      const stream = this.client.scanStream({
+        match: `*${contractId}*`,
+        count: 100,
+      });
+      const keysToDelete: string[] = [];
+      for await (const keys of stream) {
+        keysToDelete.push(...(keys as string[]));
+      }
+      if (keysToDelete.length > 0) {
+        await this.client.del(...keysToDelete);
+      }
+      return;
     }
-    if (keysToDelete.length > 0) {
-      await this.client.del(...keysToDelete);
-    }
+    await this.invalidateContractCache(contractId);
   }
 
   async flush(): Promise<void> {
@@ -730,6 +737,13 @@ export class TieredCache implements CacheService {
     metrics.recordL2Miss?.("simulation");
 
     return null;
+  }
+
+  async deleteContract(contractId: string): Promise<void> {
+    await this.l1.deleteContract(contractId);
+    if (this.l2) {
+      await this.l2.deleteContract(contractId);
+    }
   }
 
   async invalidateContractCache(contractId: string): Promise<number> {
@@ -955,26 +969,30 @@ export function getCache(): CacheService {
       });
 
       setRedisHealth("healthy");
-      _cache = new TieredCache(l1, l2);
+      const tiered = new TieredCache(l1, l2);
+      _cache = tiered;
       logger.info(
         { backend: backendType },
         "Cache backend: tiered (L1 memory + L2 Redis)",
       );
+      return tiered;
     } catch (err) {
       logger.warn(
         { err },
         "Failed to initialise Redis — falling back to L1-only cache",
       );
       setRedisHealth("unhealthy");
-      _cache = new TieredCache(l1);
+      const fallback = new TieredCache(l1);
+      _cache = fallback;
+      return fallback;
     }
   } else {
-    _cache = new TieredCache(l1);
+    const fallback = new TieredCache(l1);
+    _cache = fallback;
     setRedisHealth("disabled");
     logger.info("Cache backend: L1 memory LRU (REDIS_URL not set)");
+    return fallback;
   }
-
-  return _cache!;
 }
 
 /**

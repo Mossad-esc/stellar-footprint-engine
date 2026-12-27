@@ -53,6 +53,8 @@ jest.mock("@middleware/rateLimiter", () => ({
     next(),
   decodeRateLimiter: (_req: unknown, _res: unknown, next: () => void) => next(),
   feeRateLimiter: (_req: unknown, _res: unknown, next: () => void) => next(),
+  retryRateLimiter: (_req: unknown, _res: unknown, next: () => void) => next(),
+  rpcRateLimiter: (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
 
 jest.mock("@middleware/metrics", () => ({
@@ -98,7 +100,7 @@ jest.mock("@services/simulator", () => {
     simulateTransaction: jest.fn(async (xdr: string, network: string) => {
       const cache = getCache();
       const key = buildCacheKey({ xdr, network });
-      const cached = await cache.get<typeof RESULT>(key);
+      const cached = (await cache.get(key)) as typeof RESULT | null;
       if (cached) {
         cached.cacheHit = true;
         return cached;

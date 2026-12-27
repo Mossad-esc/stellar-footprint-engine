@@ -18,12 +18,12 @@ Include as much detail as possible:
 
 ## Disclosure Timeline
 
-| Stage | Target timeframe |
-|---|---|
-| Acknowledgement | Within **48 hours** of report |
-| Initial assessment | Within **7 days** |
+| Stage                    | Target timeframe                                 |
+| ------------------------ | ------------------------------------------------ |
+| Acknowledgement          | Within **48 hours** of report                    |
+| Initial assessment       | Within **7 days**                                |
 | Fix developed & reviewed | Within **30 days** (critical issues prioritised) |
-| Public disclosure | After fix is released, coordinated with reporter |
+| Public disclosure        | After fix is released, coordinated with reporter |
 
 We follow a **coordinated disclosure** model. We ask that you give us a reasonable window to address the issue before any public disclosure.
 

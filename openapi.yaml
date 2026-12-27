@@ -752,14 +752,6 @@ paths:
             type: string
             enum: [json, markdown]
             default: json
-      parameters:
-        - name: dryRun
-          in: query
-          required: false
-          description: If true, performs a dry-run simulation locally without calling RPC
-          schema:
-            type: boolean
-            default: false
       requestBody:
         required: true
         content:
@@ -794,14 +786,6 @@ paths:
         Detects malformed XDR, passphrase mismatches, zero/empty operation lists, and
         emits warnings for non-Soroban operations or `0` sequence numbers.
       operationId: validateXdr
-      parameters:
-        - name: dryRun
-          in: query
-          required: false
-          description: If true, performs a dry-run simulation locally without calling RPC
-          schema:
-            type: boolean
-            default: false
       requestBody:
         required: true
         content:
@@ -1909,7 +1893,8 @@ components:
     CostBreakdownResponse:
       type: object
       description: Detailed breakdown of Soroban resource fees
-      required: [baseFee, resourceFee, inclusionFee, totalStroops, totalXlm, breakdown]
+      required:
+        [baseFee, resourceFee, inclusionFee, totalStroops, totalXlm, breakdown]
       properties:
         baseFee:
           type: string
@@ -2060,7 +2045,15 @@ components:
           type: boolean
         data:
           type: object
-          required: [contractId, liveUntilLedger, remainingLedgers, estimatedExpirationDate, currentLedger, network]
+          required:
+            [
+              contractId,
+              liveUntilLedger,
+              remainingLedgers,
+              estimatedExpirationDate,
+              currentLedger,
+              network,
+            ]
           properties:
             contractId:
               type: string

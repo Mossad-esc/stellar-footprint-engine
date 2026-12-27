@@ -1,10 +1,9 @@
 import { createHmac } from "crypto";
+import { lookup } from "dns/promises";
 
 jest.mock("dns/promises", () => ({
   lookup: jest.fn(),
 }));
-
-import { lookup } from "dns/promises";
 
 import { verifySignature } from "../../middleware/hmacVerify";
 import {
@@ -96,8 +95,8 @@ describe("webhook service", () => {
     const match = /^t=(\d+),v1=([0-9a-f]{64})$/.exec(signatureHeader);
     expect(match).not.toBeNull();
 
-    const timestamp = Number(match![1]);
-    const signature = match![2];
+    const timestamp = Number(match?.[1]);
+    const signature = match?.[2];
     expect(Number.isFinite(timestamp)).toBe(true);
 
     const expectedSig = createHmac("sha256", "super-secret")
@@ -106,15 +105,6 @@ describe("webhook service", () => {
     expect(signature).toBe(expectedSig);
   });
 
-    expect(mockFetch).toHaveBeenCalledWith("https://example.com/hook", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Webhook-Signature": `sha256=${expectedSig}`,
-      },
-      body: expectedBody,
-      signal: expect.any(AbortSignal),
-    });
   it("omits X-Signature-SHA256 when WEBHOOK_SECRET is not set", async () => {
     const mockFetch = jest.fn().mockResolvedValue({ ok: true });
     global.fetch = mockFetch as unknown as typeof fetch;
@@ -135,9 +125,7 @@ describe("webhook service", () => {
   });
 
   it("rejects SSRF URLs (cloud metadata 169.254.169.254)", async () => {
-    mockLookup.mockResolvedValue([
-      { address: "169.254.169.254", family: 4 },
-    ]);
+    mockLookup.mockResolvedValue([{ address: "169.254.169.254", family: 4 }]);
     const jobId = createJob("https://169.254.169.254/latest");
     await deliverWebhook(jobId, MOCK_SIMULATE_RESULT);
     const job = getJob(jobId);

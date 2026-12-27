@@ -15,9 +15,10 @@ export const es = {
   RATE_LIMIT_EXCEEDED:
     "Demasiadas solicitudes. Por favor, inténtelo de nuevo más tarde.",
   REQUEST_TIMEOUT: "La solicitud ha expirado",
-  REQUEST_TIMED_OUT: "La solicitud ha expirado",
   CONTENT_TYPE_INVALID: "Content-Type debe ser application/json",
   OPENAPI_SPEC_NOT_FOUND: "Especificación OpenAPI no encontrada",
+  NOT_FOUND: "Recurso no encontrado",
+  SERVICE_UNAVAILABLE: "Servicio no disponible",
   INVALID_XDR: "XDR inválido",
   INVALID_XDR_TYPE: "Tipo de XDR inválido",
   MISSING_REQUIRED_FIELDS: "Faltan campos requeridos",

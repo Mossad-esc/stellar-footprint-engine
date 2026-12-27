@@ -35,7 +35,11 @@ function sanitizeDebugValue(value: unknown, depth: number = 0): unknown {
 
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-    if (k === "xdr" && typeof v === "string" && v.length > MAX_DEBUG_XDR_LENGTH) {
+    if (
+      k === "xdr" &&
+      typeof v === "string" &&
+      v.length > MAX_DEBUG_XDR_LENGTH
+    ) {
       out[k] = `${v.slice(0, MAX_DEBUG_XDR_LENGTH)}...`;
     } else {
       out[k] = sanitizeDebugValue(v, depth + 1);

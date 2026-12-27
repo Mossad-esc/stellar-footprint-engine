@@ -1,6 +1,16 @@
 import { Request, Response, NextFunction } from "express";
 import client from "prom-client";
 
+const ALLOWED_NETWORKS = new Set(["testnet", "mainnet", "futurenet"]);
+export type CacheTier =
+  | "memory"
+  | "redis"
+  | "cluster"
+  | "sentinel"
+  | "tiered"
+  | "l1"
+  | "l2";
+
 // Create a Registry to register the metrics
 const register = new client.Registry();
 
@@ -196,6 +206,15 @@ const rateLimiterFallbackTotal = new client.Counter({
   registers: [register],
 });
 
+export type CircuitBreakerState = "closed" | "half-open" | "open";
+
+const circuitBreakerStateGauge = new client.Gauge({
+  name: "rpc_circuit_breaker_state",
+  help: "RPC circuit breaker state (0=closed, 1=half-open, 2=open)",
+  labelNames: ["network"],
+  registers: [register],
+});
+
 // Middleware to track HTTP metrics
 export function metricsMiddleware(
   req: Request,
@@ -359,6 +378,11 @@ export const metrics = {
 
   recordRateLimiterFallback: () => {
     rateLimiterFallbackTotal.inc();
+  },
+
+  recordCircuitBreakerState: (network: string, state: CircuitBreakerState) => {
+    const val = state === "closed" ? 0 : state === "half-open" ? 1 : 2;
+    circuitBreakerStateGauge.set({ network }, val);
   },
 
   getMetrics: async (): Promise<string> => {

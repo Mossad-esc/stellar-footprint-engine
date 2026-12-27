@@ -93,7 +93,7 @@ describe("errorHandler", () => {
     expect(res.json).toHaveBeenCalledWith(
       expect.objectContaining({
         code: ErrorCode.INTERNAL_SERVER_ERROR,
-        error: "Something broke",
+        error: "Internal server error",
       }),
     );
   });

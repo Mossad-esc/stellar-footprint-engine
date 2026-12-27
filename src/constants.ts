@@ -46,8 +46,7 @@ export const CACHE_TTL = {
   SIMULATION_MS: 60000,
 } as const;
 
-export const CACHE_TTL_MS =
-  env.CACHE_TTL_SECONDS * 1000;
+export const CACHE_TTL_MS = env.CACHE_TTL_SECONDS * 1000;
 
 /**
  * Schema version for cached payloads. Bump this whenever the shape of a
@@ -174,12 +173,6 @@ export type SorobanOperationType = (typeof SOROBAN_OPERATION_TYPES)[number];
 export function isSorobanOperation(type: string): boolean {
   return (SOROBAN_OPERATION_TYPES as readonly string[]).includes(type);
 }
-
-/** Maximum allowed recursion depth when decoding nested XDR ScVal/LedgerKey structures. */
-export const MAX_XDR_DEPTH = 32;
-
-/** Maximum allowed total node count when decoding recursive XDR structures. */
-export const MAX_XDR_NODES = 5000;
 
 export const ERROR_MESSAGES = {
   MISSING_XDR: "Missing required field: xdr",

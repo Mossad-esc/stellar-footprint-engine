@@ -16,10 +16,10 @@ We will implement a three-state circuit breaker (`closed → open → half-open`
 
 ### State Machine
 
-| State       | Behaviour                                                                                    |
-| ----------- | -------------------------------------------------------------------------------------------- |
-| **closed**  | Normal operation. Every call is forwarded to the RPC. Failures are counted.                 |
-| **open**    | RPC is considered unhealthy. Calls are rejected immediately with a `503` and a `Retry-After` header. |
+| State         | Behaviour                                                                                              |
+| ------------- | ------------------------------------------------------------------------------------------------------ |
+| **closed**    | Normal operation. Every call is forwarded to the RPC. Failures are counted.                            |
+| **open**      | RPC is considered unhealthy. Calls are rejected immediately with a `503` and a `Retry-After` header.   |
 | **half-open** | After `CB_RECOVERY_MS` the breaker allows a single probe call. Success → closed; failure → open again. |
 
 ### Transition Rules
@@ -33,10 +33,10 @@ We will implement a three-state circuit breaker (`closed → open → half-open`
 
 Both thresholds are configurable via environment variables so they can be tuned per deployment without code changes:
 
-| Variable               | Default  | Description                                          |
-| ---------------------- | -------- | ---------------------------------------------------- |
-| `CB_FAILURE_THRESHOLD` | `5`      | Consecutive failures before the breaker opens        |
-| `CB_RECOVERY_MS`       | `30000`  | Milliseconds to wait before attempting recovery      |
+| Variable               | Default | Description                                     |
+| ---------------------- | ------- | ----------------------------------------------- |
+| `CB_FAILURE_THRESHOLD` | `5`     | Consecutive failures before the breaker opens   |
+| `CB_RECOVERY_MS`       | `30000` | Milliseconds to wait before attempting recovery |
 
 ### Implementation
 

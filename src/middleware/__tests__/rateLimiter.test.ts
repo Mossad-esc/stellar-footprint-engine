@@ -1,6 +1,7 @@
-import express, { Request, Response } from "express";
+import express from "express";
 import request from "supertest";
 
+import { logger } from "../../utils/logger";
 import {
   createTokenBucketLimiter,
   InMemoryTokenBucketStore,
@@ -280,7 +281,7 @@ describe("token bucket — Redis-backed distributed limiting", () => {
   });
 
   it("falls back to in-memory and emits a warning when Redis eval throws", async () => {
-    const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
+    const warnSpy = jest.spyOn(logger, "warn").mockImplementation(() => {});
     const evalMock = jest.fn().mockRejectedValue(new Error("redis down"));
     const fakeRedis = { eval: evalMock } as unknown as Parameters<
       typeof __setRedisClientForTests

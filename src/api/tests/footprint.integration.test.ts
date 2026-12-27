@@ -140,9 +140,10 @@ describe("footprint endpoints", () => {
     expect(response.body).toEqual({
       success: true,
       data: {
-        added: { readOnly: [], readWrite: [key] },
-        removed: { readOnly: [key], readWrite: [] },
+        added: { readOnly: [], readWrite: [] },
+        removed: { readOnly: [], readWrite: [] },
         unchanged: { readOnly: [], readWrite: [] },
+        modified: [{ from: "readOnly", to: "readWrite", xdr: key }],
       },
     });
   });

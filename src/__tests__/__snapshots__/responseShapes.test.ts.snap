@@ -301,6 +301,54 @@ exports[`endpoint response shape snapshots matches parsed openapi.yaml schema sn
       },
       "CostBreakdownResponse": {
         "description": "Detailed breakdown of Soroban resource fees",
+        "properties": {
+          "baseFee": {
+            "type": "string",
+          },
+          "breakdown": {
+            "properties": {
+              "cpuFee": {
+                "type": "string",
+              },
+              "memoryFee": {
+                "type": "string",
+              },
+              "overheadFee": {
+                "type": "string",
+              },
+              "readFee": {
+                "type": "string",
+              },
+            },
+            "required": [
+              "cpuFee",
+              "memoryFee",
+              "readFee",
+              "overheadFee",
+            ],
+            "type": "object",
+          },
+          "inclusionFee": {
+            "type": "string",
+          },
+          "resourceFee": {
+            "type": "string",
+          },
+          "totalStroops": {
+            "type": "string",
+          },
+          "totalXlm": {
+            "type": "string",
+          },
+        },
+        "required": [
+          "baseFee",
+          "resourceFee",
+          "inclusionFee",
+          "totalStroops",
+          "totalXlm",
+          "breakdown",
+        ],
         "type": "object",
       },
       "DecodeBatchRequest": {
@@ -366,8 +414,15 @@ exports[`endpoint response shape snapshots matches parsed openapi.yaml schema sn
             },
             "type": "array",
           },
+          "success": {
+            "enum": [
+              true,
+            ],
+            "type": "boolean",
+          },
         },
         "required": [
+          "success",
           "results",
         ],
         "type": "object",
@@ -851,14 +906,24 @@ exports[`endpoint response shape snapshots matches parsed openapi.yaml schema sn
       "NetworkStatusResponse": {
         "properties": {
           "data": {
+            "additionalProperties": true,
+            "description": "Network status object (or map of network name to status when network=all)",
             "properties": {
-              "latestLedger": {
+              "baseFee": {
+                "description": "Base inclusion fee in stroops",
+                "type": "string",
+              },
+              "ledger": {
                 "description": "Latest closed ledger sequence",
                 "type": "integer",
               },
-              "passphrase": {
+              "networkPassphrase": {
                 "description": "Network passphrase",
                 "type": "string",
+              },
+              "rpcLatencyMs": {
+                "description": "Measured RPC round-trip latency in milliseconds",
+                "type": "number",
               },
             },
             "type": "object",
@@ -936,6 +1001,7 @@ exports[`endpoint response shape snapshots matches parsed openapi.yaml schema sn
                   "status": {
                     "enum": [
                       "healthy",
+                      "degraded",
                       "unhealthy",
                     ],
                     "type": "string",
@@ -1171,13 +1237,7 @@ exports[`endpoint response shape snapshots matches parsed openapi.yaml schema sn
       },
       "SimulateHistoryResponse": {
         "properties": {
-          "ip": {
-            "type": "string",
-          },
-          "limit": {
-            "type": "integer",
-          },
-          "results": {
+          "data": {
             "items": {
               "properties": {
                 "network": {
@@ -1208,15 +1268,25 @@ exports[`endpoint response shape snapshots matches parsed openapi.yaml schema sn
             },
             "type": "array",
           },
+          "hasMore": {
+            "type": "boolean",
+          },
+          "limit": {
+            "type": "integer",
+          },
+          "page": {
+            "type": "integer",
+          },
           "total": {
             "type": "integer",
           },
         },
         "required": [
-          "ip",
-          "total",
+          "page",
           "limit",
-          "results",
+          "total",
+          "hasMore",
+          "data",
         ],
         "type": "object",
       },
@@ -1344,8 +1414,15 @@ exports[`endpoint response shape snapshots matches parsed openapi.yaml schema sn
             },
             "type": "array",
           },
+          "success": {
+            "enum": [
+              true,
+            ],
+            "type": "boolean",
+          },
         },
         "required": [
+          "success",
           "networks",
         ],
         "type": "object",
@@ -1497,7 +1574,26 @@ exports[`endpoint response shape snapshots matches parsed openapi.yaml schema sn
                 "format": "date-time",
                 "type": "string",
               },
+              "deliveryStatus": {
+                "enum": [
+                  "pending",
+                  "delivered",
+                  "failed",
+                  "dead_letter",
+                ],
+                "type": "string",
+              },
+              "errorMessage": {
+                "type": "string",
+              },
               "jobId": {
+                "type": "string",
+              },
+              "maxRetries": {
+                "type": "integer",
+              },
+              "nextRetryAt": {
+                "format": "date-time",
                 "type": "string",
               },
               "status": {
@@ -1505,6 +1601,7 @@ exports[`endpoint response shape snapshots matches parsed openapi.yaml schema sn
                   "pending",
                   "delivered",
                   "failed",
+                  "dead_letter",
                 ],
                 "type": "string",
               },
@@ -1590,6 +1687,68 @@ submitting any Soroban transaction to the Stellar network.
           },
         },
         "summary": "Flush simulation cache",
+        "tags": [
+          "utilities",
+        ],
+      },
+    },
+    "/cache/contract/{contractId}": {
+      "delete": {
+        "description": "Deletes all cached simulation entries associated with the given contract ID.
+Requires \`ADMIN_API_KEY\` when configured.
+",
+        "operationId": "invalidateContractCache",
+        "parameters": [
+          {
+            "description": "Stellar contract address (StrKey format starting with 'C')",
+            "in": "path",
+            "name": "contractId",
+            "required": true,
+            "schema": {
+              "type": "string",
+            },
+          },
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                },
+              },
+            },
+            "description": "Contract cache invalidated",
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest",
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Admin credentials required",
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Invalid admin credentials",
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError",
+          },
+        },
+        "summary": "Invalidate cached simulations for a specific contract",
         "tags": [
           "utilities",
         ],
@@ -1758,6 +1917,18 @@ Accepts up to 25 items per batch. Each item is decoded independently,
 so invalid XDRs in one item do not affect other items in the batch.
 ",
         "operationId": "decodeBatch",
+        "parameters": [
+          {
+            "description": "If true, performs a dry-run simulation locally without calling RPC",
+            "in": "query",
+            "name": "dryRun",
+            "required": false,
+            "schema": {
+              "default": false,
+              "type": "boolean",
+            },
+          },
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -1805,6 +1976,7 @@ so invalid XDRs in one item do not affect other items in the batch.
                       "success": true,
                     },
                   ],
+                  "success": true,
                 },
                 "schema": {
                   "$ref": "#/components/schemas/DecodeBatchResponse",
@@ -1837,6 +2009,18 @@ optional for restoration and extension; extensions built from a footprint
 also require \`extendTo\` (ledgers).
 ",
         "operationId": "estimateFee",
+        "parameters": [
+          {
+            "description": "If true, performs a dry-run simulation locally without calling RPC",
+            "in": "query",
+            "name": "dryRun",
+            "required": false,
+            "schema": {
+              "default": false,
+              "type": "boolean",
+            },
+          },
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -1857,8 +2041,8 @@ also require \`extendTo\` (ledgers).
             "content": {
               "application/json": {
                 "example": {
-                  "inclusionFee": "100",
-                  "network": "testnet",
+                  "baseFee": "100",
+                  "feeInXLM": "0.0002550",
                   "resourceFee": "2450",
                   "totalFee": "2550",
                 },
@@ -2092,15 +2276,17 @@ Response is cached for 10 seconds.
         "operationId": "getNetworkStatus",
         "parameters": [
           {
-            "description": "Network to query (omit to query all configured networks)",
+            "description": "Network to query (\`all\` queries every configured network)",
             "in": "query",
             "name": "network",
             "required": false,
             "schema": {
+              "default": "testnet",
               "enum": [
                 "testnet",
                 "mainnet",
                 "futurenet",
+                "all",
               ],
               "type": "string",
             },
@@ -2112,8 +2298,10 @@ Response is cached for 10 seconds.
               "application/json": {
                 "example": {
                   "data": {
-                    "latestLedger": 12345678,
-                    "passphrase": "Test SDF Network ; September 2015",
+                    "baseFee": "100",
+                    "ledger": 12345678,
+                    "networkPassphrase": "Test SDF Network ; September 2015",
+                    "rpcLatencyMs": 42,
                   },
                   "success": true,
                 },
@@ -2167,6 +2355,18 @@ provided XDR. Submit this transaction to the network before retrying \`/simulate
 when you receive a \`422\` with \`"restoration required"\`.
 ",
         "operationId": "restore",
+        "parameters": [
+          {
+            "description": "If true, performs a dry-run simulation locally without calling RPC",
+            "in": "query",
+            "name": "dryRun",
+            "required": false,
+            "schema": {
+              "default": false,
+              "type": "boolean",
+            },
+          },
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -2216,6 +2416,207 @@ when you receive a \`422\` with \`"restoration required"\`.
         ],
       },
     },
+    "/rpc": {
+      "post": {
+        "description": "JSON-RPC 2.0 endpoint supporting \`simulateTransaction\`, \`estimateFee\`,
+and \`decodeXdr\` methods.
+",
+        "operationId": "rpcGateway",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "id": {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                      },
+                      {
+                        "type": "integer",
+                      },
+                    ],
+                  },
+                  "jsonrpc": {
+                    "enum": [
+                      "2.0",
+                    ],
+                    "type": "string",
+                  },
+                  "method": {
+                    "enum": [
+                      "simulateTransaction",
+                      "estimateFee",
+                      "decodeXdr",
+                    ],
+                    "type": "string",
+                  },
+                  "params": {
+                    "items": {},
+                    "type": "array",
+                  },
+                },
+                "required": [
+                  "jsonrpc",
+                  "id",
+                  "method",
+                ],
+                "type": "object",
+              },
+            },
+          },
+          "required": true,
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "id": {
+                      "oneOf": [
+                        {
+                          "type": "string",
+                        },
+                        {
+                          "type": "integer",
+                        },
+                      ],
+                    },
+                    "jsonrpc": {
+                      "enum": [
+                        "2.0",
+                      ],
+                      "type": "string",
+                    },
+                    "result": {
+                      "additionalProperties": true,
+                      "type": "object",
+                    },
+                  },
+                  "required": [
+                    "jsonrpc",
+                    "id",
+                    "result",
+                  ],
+                  "type": "object",
+                },
+              },
+            },
+            "description": "JSON-RPC 2.0 response",
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "type": "integer",
+                        },
+                        "message": {
+                          "type": "string",
+                        },
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                      ],
+                      "type": "object",
+                    },
+                    "id": {
+                      "nullable": true,
+                      "oneOf": [
+                        {
+                          "type": "string",
+                        },
+                        {
+                          "type": "integer",
+                        },
+                      ],
+                    },
+                    "jsonrpc": {
+                      "enum": [
+                        "2.0",
+                      ],
+                      "type": "string",
+                    },
+                  },
+                  "required": [
+                    "jsonrpc",
+                    "id",
+                    "error",
+                  ],
+                  "type": "object",
+                },
+              },
+            },
+            "description": "JSON-RPC 2.0 error response",
+          },
+        },
+        "summary": "JSON-RPC 2.0 gateway",
+        "tags": [
+          "simulation",
+        ],
+      },
+    },
+    "/rpc/status": {
+      "get": {
+        "description": "Returns per-network RPC call statistics, latency metrics, and circuit
+breaker state. Requires \`ADMIN_API_KEY\` when configured.
+",
+        "operationId": "getRpcStatus",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "items": {
+                        "additionalProperties": true,
+                        "type": "object",
+                      },
+                      "type": "array",
+                    },
+                    "success": {
+                      "enum": [
+                        true,
+                      ],
+                      "type": "boolean",
+                    },
+                  },
+                  "required": [
+                    "success",
+                    "data",
+                  ],
+                  "type": "object",
+                },
+              },
+            },
+            "description": "RPC pool stats retrieved",
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Unauthorized (missing or invalid admin credentials)",
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError",
+          },
+        },
+        "summary": "Live RPC pool stats and circuit breaker state",
+        "tags": [
+          "network",
+        ],
+      },
+    },
     "/simulate": {
       "post": {
         "description": "Submits a transaction XDR to the Stellar RPC \`simulateTransaction\` endpoint,
@@ -2230,6 +2631,18 @@ Results are cached by a hash of the request body. The \`X-Cache\` response heade
 indicates whether the result was served from cache (\`HIT\`) or freshly simulated (\`MISS\`).
 ",
         "operationId": "simulate",
+        "parameters": [
+          {
+            "description": "If true, performs a dry-run simulation locally without calling RPC",
+            "in": "query",
+            "name": "dryRun",
+            "required": false,
+            "schema": {
+              "default": false,
+              "type": "boolean",
+            },
+          },
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -2376,6 +2789,18 @@ The \`X-Cache\` header reflects aggregate cache status: \`HIT\` (all cached),
 \`PARTIAL\` (some cached), or \`MISS\` (none cached).
 ",
         "operationId": "simulateBatch",
+        "parameters": [
+          {
+            "description": "If true, performs a dry-run simulation locally without calling RPC",
+            "in": "query",
+            "name": "dryRun",
+            "required": false,
+            "schema": {
+              "default": false,
+              "type": "boolean",
+            },
+          },
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -2462,6 +2887,152 @@ The \`X-Cache\` header reflects aggregate cache status: \`HIT\` (all cached),
         ],
       },
     },
+    "/simulate/batch/dag": {
+      "post": {
+        "description": "Simulates a batch of transactions with explicit \`dependsOn\` edges in
+topological order. Detects cycles and missing dependency IDs.
+",
+        "operationId": "simulateBatchDag",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "network": {
+                    "$ref": "#/components/schemas/Network",
+                  },
+                  "transactions": {
+                    "items": {
+                      "properties": {
+                        "dependsOn": {
+                          "items": {
+                            "type": "string",
+                          },
+                          "type": "array",
+                        },
+                        "id": {
+                          "type": "string",
+                        },
+                        "xdr": {
+                          "type": "string",
+                        },
+                      },
+                      "required": [
+                        "id",
+                        "xdr",
+                      ],
+                      "type": "object",
+                    },
+                    "minItems": 1,
+                    "type": "array",
+                  },
+                },
+                "required": [
+                  "transactions",
+                ],
+                "type": "object",
+              },
+            },
+          },
+          "required": true,
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "results": {
+                          "items": {
+                            "additionalProperties": true,
+                            "type": "object",
+                          },
+                          "type": "array",
+                        },
+                      },
+                      "required": [
+                        "results",
+                      ],
+                      "type": "object",
+                    },
+                    "success": {
+                      "enum": [
+                        true,
+                      ],
+                      "type": "boolean",
+                    },
+                  },
+                  "required": [
+                    "success",
+                    "data",
+                  ],
+                  "type": "object",
+                },
+              },
+            },
+            "description": "DAG batch simulation completed",
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest",
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError",
+          },
+        },
+        "summary": "Simulate a dependency-graph (DAG) batch of transactions",
+        "tags": [
+          "simulation",
+        ],
+      },
+    },
+    "/simulate/batch/stream": {
+      "get": {
+        "description": "Simulates a list of XDRs and streams per-transaction progress events
+(\`progress\`, \`done\`) over \`text/event-stream\`.
+",
+        "operationId": "simulateBatchStream",
+        "parameters": [
+          {
+            "description": "Comma-separated XDR strings or JSON array of XDR strings",
+            "in": "query",
+            "name": "xdrs",
+            "required": false,
+            "schema": {
+              "type": "string",
+            },
+          },
+          {
+            "in": "query",
+            "name": "network",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Network",
+            },
+          },
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string",
+                },
+              },
+            },
+            "description": "SSE stream of batch simulation events",
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest",
+          },
+        },
+        "summary": "Stream batch simulation progress over Server-Sent Events (SSE)",
+        "tags": [
+          "simulation",
+        ],
+      },
+    },
     "/simulate/cost-breakdown": {
       "get": {
         "description": "Returns a detailed breakdown of Soroban resource fees given raw CPU instruction
@@ -2536,6 +3107,18 @@ a full simulation.
 number, and operation metadata without making any Stellar RPC network request.
 ",
         "operationId": "simulateDryRun",
+        "parameters": [
+          {
+            "description": "If true, performs a dry-run simulation locally without calling RPC",
+            "in": "query",
+            "name": "dryRun",
+            "required": false,
+            "schema": {
+              "default": false,
+              "type": "boolean",
+            },
+          },
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -2597,10 +3180,34 @@ address within a rolling 24-hour TTL window.
             "name": "limit",
             "required": false,
             "schema": {
-              "default": 10,
+              "default": 20,
               "maximum": 100,
               "minimum": 1,
               "type": "integer",
+            },
+          },
+          {
+            "description": "Number of history entries to skip",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "type": "integer",
+            },
+          },
+          {
+            "description": "Filter history entries by simulation outcome",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "enum": [
+                "success",
+                "failed",
+              ],
+              "type": "string",
             },
           },
         ],
@@ -2627,8 +3234,8 @@ address within a rolling 24-hour TTL window.
     },
     "/simulate/jobs/{jobId}": {
       "get": {
-        "description": "Returns delivery status (\`pending\`, \`delivered\`, or \`failed\`), attempt count,
-and timestamps for an asynchronous webhook simulation job queued via \`/simulate\`.
+        "description": "Returns delivery status (\`pending\`, \`delivered\`, \`failed\`, or \`dead_letter\`),
+attempt count, and timestamps for an asynchronous webhook simulation job queued via \`/simulate\`.
 ",
         "operationId": "getSimulationJob",
         "parameters": [
@@ -2675,6 +3282,95 @@ and timestamps for an asynchronous webhook simulation job queued via \`/simulate
         ],
       },
     },
+    "/simulate/jobs/{jobId}/retry": {
+      "post": {
+        "description": "Manually schedules redelivery for a webhook simulation job that has
+entered the \`dead_letter\` state after exhausting automatic retries.
+",
+        "operationId": "retrySimulationJob",
+        "parameters": [
+          {
+            "description": "Job identifier returned in the \`202 Accepted\` \`/simulate\` response",
+            "in": "path",
+            "name": "jobId",
+            "required": true,
+            "schema": {
+              "type": "string",
+            },
+          },
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "deliveryStatus": {
+                          "enum": [
+                            "pending",
+                          ],
+                          "type": "string",
+                        },
+                        "jobId": {
+                          "type": "string",
+                        },
+                        "message": {
+                          "type": "string",
+                        },
+                        "status": {
+                          "enum": [
+                            "pending",
+                          ],
+                          "type": "string",
+                        },
+                      },
+                      "required": [
+                        "jobId",
+                        "status",
+                        "deliveryStatus",
+                        "message",
+                      ],
+                      "type": "object",
+                    },
+                    "success": {
+                      "enum": [
+                        true,
+                      ],
+                      "type": "boolean",
+                    },
+                  },
+                  "required": [
+                    "success",
+                    "data",
+                  ],
+                  "type": "object",
+                },
+              },
+            },
+            "description": "Webhook redelivery scheduled",
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest",
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse",
+                },
+              },
+            },
+            "description": "Webhook job not found",
+          },
+        },
+        "summary": "Retry a dead-lettered webhook simulation job",
+        "tags": [
+          "simulation",
+        ],
+      },
+    },
     "/simulate/supported-networks": {
       "get": {
         "description": "Returns the list of Stellar networks (\`testnet\`, \`mainnet\`, \`futurenet\`)
@@ -2690,6 +3386,7 @@ that currently have RPC URLs configured on the server.
                     "testnet",
                     "mainnet",
                   ],
+                  "success": true,
                 },
                 "schema": {
                   "$ref": "#/components/schemas/SupportedNetworksResponse",

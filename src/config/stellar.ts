@@ -107,8 +107,18 @@ export function getNetworkConfig(network: Network = "testnet"): NetworkConfig {
   return { ...config, rpcUrl: rpcUrls[0], rpcUrls };
 }
 
+const NETWORK_PASSPHRASES: Record<Network, string> = {
+  mainnet: StellarSdk.Networks.PUBLIC,
+  testnet: StellarSdk.Networks.TESTNET,
+  futurenet: StellarSdk.Networks.FUTURENET,
+};
+
 export function getNetworkPassphrase(network: Network = "testnet"): string {
-  return getNetworkConfig(network).networkPassphrase;
+  const passphrase = NETWORK_PASSPHRASES[network];
+  if (!passphrase) {
+    throw new Error(`Invalid network: ${network}`);
+  }
+  return passphrase;
 }
 
 interface PoolEntry {
@@ -168,14 +178,17 @@ export function getRpcServerByUrl(url: string): StellarSdk.rpc.Server {
     if (oldestKey) serverPool.delete(oldestKey);
   }
 
-  const server = new StellarSdk.rpc.Server(url, { allowHttp, headers } as never);
+  const server = new StellarSdk.rpc.Server(url, {
+    allowHttp,
+    headers,
+  } as never);
   serverPool.set(key, { server, url, allowHttp, headersHash, createdAt: now });
   return server;
 }
 
 export function clearRpcPool(): void {
   serverPool.clear();
-  pool.clear();
+  networkPool.clear();
 }
 
 // Network-level pool (kept for backward compat).
@@ -187,12 +200,10 @@ interface NetworkPoolEntry {
 
 const networkPool = new Map<Network, NetworkPoolEntry>();
 
-export function getRpcServers(network: Network = "testnet"): StellarSdk.rpc.Server[] {
-  const rpcPoolTtlMs = getRpcPoolTtlMs();
 export function getRpcServers(
   network: Network = "testnet",
 ): StellarSdk.rpc.Server[] {
-  const rpcPoolTtlMs = parseInt(process.env.RPC_POOL_TTL_MS || "300000", 10);
+  const rpcPoolTtlMs = getRpcPoolTtlMs();
   const now = Date.now();
   const { rpcUrls } = getNetworkConfig(network);
   const entry = networkPool.get(network);

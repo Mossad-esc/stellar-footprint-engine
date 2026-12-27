@@ -318,7 +318,8 @@ export class StellarFootprintWsClient {
   private resolveAck(key: string): void {
     const list = this.pendingAcks.get(key);
     if (!list || list.length === 0) return;
-    const item = list.shift()!;
+    const item = list.shift();
+    if (!item) return;
     clearTimeout(item.timer);
     if (list.length === 0) {
       this.pendingAcks.delete(key);
@@ -353,8 +354,10 @@ export class StellarFootprintWsClient {
         this.emit("simulation_result", msg);
         const targetId =
           msg.id !== undefined ? String(msg.id) : this.pendingOrder[0];
-        if (targetId && this.pendingSimulations.has(targetId)) {
-          const pending = this.pendingSimulations.get(targetId)!;
+        const pending = targetId
+          ? this.pendingSimulations.get(targetId)
+          : undefined;
+        if (targetId && pending) {
           this.pendingSimulations.delete(targetId);
           this.removePendingOrder(targetId);
           clearTimeout(pending.timer);
@@ -366,8 +369,10 @@ export class StellarFootprintWsClient {
         this.emit("simulation_error", msg);
         const targetId =
           msg.id !== undefined ? String(msg.id) : this.pendingOrder[0];
-        if (targetId && this.pendingSimulations.has(targetId)) {
-          const pending = this.pendingSimulations.get(targetId)!;
+        const pending = targetId
+          ? this.pendingSimulations.get(targetId)
+          : undefined;
+        if (targetId && pending) {
           this.pendingSimulations.delete(targetId);
           this.removePendingOrder(targetId);
           clearTimeout(pending.timer);

@@ -41,6 +41,7 @@ export class CircuitBreaker {
 
   async call<T>(fn: () => Promise<T>, network?: string): Promise<T> {
     const net = network ?? this.network;
+    let isHalfOpenProbe = false;
 
     if (this.state === "open") {
       if (Date.now() - (this.openedAt ?? 0) >= this.recoveryTimeMs) {
@@ -69,6 +70,29 @@ export class CircuitBreaker {
         this.halfOpenInFlight = false;
       }
     }
+  }
+
+  private createCircuitOpenError(): Error & {
+    circuitOpen: true;
+    retryAfter?: number;
+  } {
+    const retryAfter =
+      this.openedAt !== null
+        ? Math.max(
+            0,
+            Math.ceil(
+              (this.openedAt + this.recoveryTimeMs - Date.now()) / 1000,
+            ),
+          )
+        : undefined;
+    const err = new Error(
+      "Circuit breaker is open — RPC service temporarily unavailable",
+    ) as Error & { circuitOpen: true; retryAfter?: number };
+    err.circuitOpen = true;
+    if (retryAfter !== undefined) {
+      err.retryAfter = retryAfter;
+    }
+    return err;
   }
 
   private setState(nextState: State, network: string): void {

@@ -3,10 +3,7 @@ import { Request, Response, NextFunction } from "express";
 import { getCounterStore } from "./counterStore";
 import { ErrorCode } from "../constants";
 
-function parsePositiveInt(
-  value: string | undefined,
-  fallback: number,
-): number {
+function parsePositiveInt(value: string | undefined, fallback: number): number {
   if (!value) return fallback;
   const parsed = parseInt(value, 10);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;

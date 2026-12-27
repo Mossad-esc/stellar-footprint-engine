@@ -47,7 +47,7 @@ export function resolveLocale(acceptLanguage?: string): string {
     entries.push({ lang, q, index });
   });
 
-  entries.sort((a, b) => (b.q - a.q) || (a.index - b.index));
+  entries.sort((a, b) => b.q - a.q || a.index - b.index);
 
   for (const entry of entries) {
     if (locales[entry.lang]) return entry.lang;

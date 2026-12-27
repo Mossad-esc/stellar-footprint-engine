@@ -42,16 +42,16 @@ The request is malformed or missing required fields. No simulation or external c
 
 **Common causes**
 
-| Cause | Example message |
-|---|---|
-| `xdr` field absent from body | `"Missing required field: xdr"` |
-| `xdr` is empty string or whitespace | `"Missing required field: xdr"` |
-| `network` is not `testnet`, `mainnet`, or `futurenet` | `"Invalid network. Use 'testnet', 'mainnet', or 'futurenet'"` |
-| Batch `transactions` array is missing or empty | `"Missing required field: transactions (must be a non-empty array)"` |
-| Batch size exceeds 10 | `"Batch size exceeds maximum of 10 transactions"` |
-| `cpuInsns` or `memBytes` are not integer strings | `"cpuInsns and memBytes must be non-negative integer strings"` |
-| XDR decode `type` parameter is unsupported | `"Invalid type. Supported types: transaction, operation, ledger_key"` |
-| XDR base64 cannot be parsed | `"Failed to decode XDR: ..."` |
+| Cause                                                 | Example message                                                       |
+| ----------------------------------------------------- | --------------------------------------------------------------------- |
+| `xdr` field absent from body                          | `"Missing required field: xdr"`                                       |
+| `xdr` is empty string or whitespace                   | `"Missing required field: xdr"`                                       |
+| `network` is not `testnet`, `mainnet`, or `futurenet` | `"Invalid network. Use 'testnet', 'mainnet', or 'futurenet'"`         |
+| Batch `transactions` array is missing or empty        | `"Missing required field: transactions (must be a non-empty array)"`  |
+| Batch size exceeds 10                                 | `"Batch size exceeds maximum of 10 transactions"`                     |
+| `cpuInsns` or `memBytes` are not integer strings      | `"cpuInsns and memBytes must be non-negative integer strings"`        |
+| XDR decode `type` parameter is unsupported            | `"Invalid type. Supported types: transaction, operation, ledger_key"` |
+| XDR base64 cannot be parsed                           | `"Failed to decode XDR: ..."`                                         |
 
 **Example — missing XDR**
 
@@ -100,12 +100,12 @@ The request was well-formed and passed validation, but processing failed. The XD
 
 **Common causes**
 
-| Cause | Example message |
-|---|---|
-| Contract execution panic or assertion failure | `"contract panic: assertion failed"` |
-| Ledger entry expired — restore required before simulating | `"Transaction requires ledger entry restoration before simulation."` |
-| RPC returned a simulation error | RPC error message forwarded verbatim |
-| `transactionData` missing from a successful RPC response | `"Simulation succeeded but transactionData is missing; cannot extract footprint."` |
+| Cause                                                     | Example message                                                                    |
+| --------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Contract execution panic or assertion failure             | `"contract panic: assertion failed"`                                               |
+| Ledger entry expired — restore required before simulating | `"Transaction requires ledger entry restoration before simulation."`               |
+| RPC returned a simulation error                           | RPC error message forwarded verbatim                                               |
+| `transactionData` missing from a successful RPC response  | `"Simulation succeeded but transactionData is missing; cannot extract footprint."` |
 
 **Example — contract error**
 
@@ -137,15 +137,15 @@ The client has exceeded the rate limit for the `/simulate` endpoint.
 
 **Response headers**
 
-| Header | Description |
-|---|---|
-| `RateLimit-Limit` | Maximum requests allowed in the window |
-| `RateLimit-Remaining` | Requests remaining in the current window |
-| `RateLimit-Reset` | Unix timestamp (seconds) when the window resets |
-| `X-RateLimit-Limit` | Legacy alias for `RateLimit-Limit` |
-| `X-RateLimit-Remaining` | Legacy alias for `RateLimit-Remaining` |
-| `X-RateLimit-Reset` | Legacy alias for `RateLimit-Reset` |
-| `Retry-After` | Seconds to wait before retrying |
+| Header                  | Description                                     |
+| ----------------------- | ----------------------------------------------- |
+| `RateLimit-Limit`       | Maximum requests allowed in the window          |
+| `RateLimit-Remaining`   | Requests remaining in the current window        |
+| `RateLimit-Reset`       | Unix timestamp (seconds) when the window resets |
+| `X-RateLimit-Limit`     | Legacy alias for `RateLimit-Limit`              |
+| `X-RateLimit-Remaining` | Legacy alias for `RateLimit-Remaining`          |
+| `X-RateLimit-Reset`     | Legacy alias for `RateLimit-Reset`              |
+| `Retry-After`           | Seconds to wait before retrying                 |
 
 **Example**
 
@@ -195,8 +195,8 @@ The RPC circuit breaker is open. The Stellar RPC endpoint has returned too many 
 
 **Response header**
 
-| Header | Description |
-|---|---|
+| Header        | Description                                             |
+| ------------- | ------------------------------------------------------- |
 | `Retry-After` | Seconds until the circuit breaker will attempt recovery |
 
 **Example**
@@ -214,12 +214,12 @@ The circuit breaker automatically attempts recovery after `CB_RECOVERY_MS` (defa
 
 ## Error Field Reference
 
-| Field | Type | Present on | Description |
-|---|---|---|---|
-| `success` | boolean | All responses | `false` for all errors |
-| `error` | string | All error responses | Human-readable error message |
-| `message` | string | 429 rate-limit only | Extended message with retry guidance |
-| `retryAfter` | integer | 429 responses | Seconds to wait before retrying |
+| Field        | Type    | Present on          | Description                          |
+| ------------ | ------- | ------------------- | ------------------------------------ |
+| `success`    | boolean | All responses       | `false` for all errors               |
+| `error`      | string  | All error responses | Human-readable error message         |
+| `message`    | string  | 429 rate-limit only | Extended message with retry guidance |
+| `retryAfter` | integer | 429 responses       | Seconds to wait before retrying      |
 
 ---
 
@@ -238,14 +238,14 @@ The `error` field in the response body will contain the translated message.
 
 ## Retry Recommendations
 
-| Status | Retry? | Strategy |
-|---|---|---|
-| 400 | No | Fix the request — retrying without changes will produce the same error |
-| 422 (contract error) | No | The contract rejected the transaction; investigate the XDR |
-| 422 (restore required) | Yes, after restore | Call `/restore`, submit the restore transaction, then retry |
-| 429 | Yes, after delay | Wait for `Retry-After` seconds |
-| 500 | Yes, with backoff | Transient; retry with exponential backoff (3 attempts max) |
-| 503 | Yes, after delay | Wait for `Retry-After` seconds |
+| Status                 | Retry?             | Strategy                                                               |
+| ---------------------- | ------------------ | ---------------------------------------------------------------------- |
+| 400                    | No                 | Fix the request — retrying without changes will produce the same error |
+| 422 (contract error)   | No                 | The contract rejected the transaction; investigate the XDR             |
+| 422 (restore required) | Yes, after restore | Call `/restore`, submit the restore transaction, then retry            |
+| 429                    | Yes, after delay   | Wait for `Retry-After` seconds                                         |
+| 500                    | Yes, with backoff  | Transient; retry with exponential backoff (3 attempts max)             |
+| 503                    | Yes, after delay   | Wait for `Retry-After` seconds                                         |
 
 ---
 

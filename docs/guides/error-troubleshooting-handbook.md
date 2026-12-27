@@ -302,11 +302,14 @@ async function handleSimulation(txXdr: string) {
   } catch (err: any) {
     if (err.response?.data?.code === "SIMULATION_RESTORE_REQUIRED") {
       console.warn("Restoration needed! Generating restore transaction...");
-      
-      const restoreRes = await axios.post("http://localhost:3000/api/v1/restore", {
-        xdr: txXdr,
-        network: "testnet",
-      });
+
+      const restoreRes = await axios.post(
+        "http://localhost:3000/api/v1/restore",
+        {
+          xdr: txXdr,
+          network: "testnet",
+        },
+      );
 
       const restoreTxXdr = restoreRes.data.data.restoreTransactionXdr;
       // 1. Sign & submit restoreTxXdr to network
@@ -356,7 +359,7 @@ async function handleSimulation(txXdr: string) {
 
 ```rust
 // ❌ Dangerous: will trap on overflow or division by zero
-let share = total_pool / user_count; 
+let share = total_pool / user_count;
 
 // ✅ Safe: checked math
 let share = total_pool
@@ -402,7 +405,9 @@ const tx = new StellarSdk.TransactionBuilder(account, {
 ## Frequently Asked Questions (FAQ)
 
 ### Q1: Why does a simulation succeed locally or via RPC, but fail when submitted?
+
 **Answer:** Simulation runs against a snapshot of the current ledger state without acquiring execution locks. Between simulation and transaction submission:
+
 1. Another transaction may have modified the contract storage or balance.
 2. The account sequence number may have progressed.
 3. Persistent entries may have expired if simulated near a ledger boundary.
@@ -412,6 +417,7 @@ Always verify your account sequence numbers and set reasonable ledger expiration
 ---
 
 ### Q2: How do I view detailed debug logs and diagnostic events from simulation?
+
 **Answer:** The RPC simulation response returns an `events` array containing XDR diagnostic records. You can decode these events using Stellar SDK:
 
 ```typescript
@@ -434,7 +440,9 @@ function printDiagnosticEvents(simResponse: any) {
 ---
 
 ### Q3: What is the practical difference between Instance, Persistent, and Temporary storage?
+
 **Answer:**
+
 - **Instance Storage:** Tied to the contract executable itself. Shared across the entire contract instance. Expired instance storage causes the entire contract to become inactive.
 - **Persistent Storage:** Long-lived user data (e.g. user balances). When rent expires, persistent storage is **archived** and can be revived with a `RestoreFootprintOp`.
 - **Temporary Storage:** Short-lived data (e.g. session nonces, price oracle signatures). When rent expires, temporary storage is **permanently deleted** and cannot be restored.
@@ -442,7 +450,9 @@ function printDiagnosticEvents(simResponse: any) {
 ---
 
 ### Q4: How do I avoid manual footprint assembly in my frontend or backend?
+
 **Answer:** Never manually specify ledger keys in footprints. Always use the **Stellar Footprint Engine**:
+
 ```http
 POST /api/v1/simulate
 Content-Type: application/json
@@ -452,11 +462,13 @@ Content-Type: application/json
   "network": "testnet"
 }
 ```
+
 The response returns pre-calculated, verified `readOnly` and `readWrite` footprint XDR entries ready for transaction building.
 
 ---
 
 ### Q5: How can dApps proactively prevent state archival of contract instances?
+
 **Answer:** Use `ExtendFootprintTTLOp`. Contracts and dApps should monitor remaining ledger lifetimes using the engine's `POST /api/v1/utilities/ttl-info` endpoint and issue extension operations whenever the remaining lifetime drops below the safety threshold (e.g. 100,000 ledgers).
 
 ---

@@ -7,6 +7,12 @@ import request from "supertest";
 
 import app from "../index";
 
+jest.mock("dns/promises", () => ({
+  lookup: jest
+    .fn()
+    .mockResolvedValue([{ address: "93.184.216.34", family: 4 }]),
+}));
+
 jest.mock("@services/simulator", () => ({
   simulateTransaction: jest.fn(),
   simulationCache: { get: jest.fn(), set: jest.fn() },

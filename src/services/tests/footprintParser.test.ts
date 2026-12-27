@@ -81,11 +81,13 @@ describe("storage breakdown", () => {
     expect(stats.breakdown).toEqual(parsed.breakdown);
     expect(stats.totalEntries).toBe(6);
     expect(stats.estimatedSizeBytes).toBe(
-      [...footprint.readOnly, ...footprint.readWrite].reduce(
-        (sum, key) =>
-          sum + StellarSdk.xdr.LedgerKey.fromXDR(key, "base64").toXDR().length,
-        0,
-      ),
+      8 +
+        [...footprint.readOnly, ...footprint.readWrite].reduce(
+          (sum, key) =>
+            sum +
+            StellarSdk.xdr.LedgerKey.fromXDR(key, "base64").toXDR().length,
+          0,
+        ),
     );
     expect(parsed.readOnly.map((entry) => entry.xdr)).toEqual(
       footprint.readOnly,
@@ -198,7 +200,7 @@ describe("Stellar Asset Contract metadata", () => {
     expect(
       isSacContract(mainnetId, { code: "XLM" }, StellarSdk.Networks.PUBLIC),
     ).toBe(true);
-    expect(isSacContract("invalid")).toBe(false);
+    expect(isSacContract("invalid", { code: "XLM" })).toBe(false);
     expect(
       isSacContract(mainnetId, { code: "OTHER" }, StellarSdk.Networks.PUBLIC),
     ).toBe(false);
@@ -513,15 +515,16 @@ describe("detectTokenContract", () => {
     wasm: Buffer,
   ): StellarSdk.rpc.Server {
     const contractIdBytes = Uint8Array.from(
-      contractIdHex.match(/.{2}/g)!.map((b) => parseInt(b, 16)),
+      (contractIdHex.match(/.{2}/g) ?? []).map((b) => parseInt(b, 16)),
     );
     const wasmHashBytes = Uint8Array.from({ length: 32 }, (_, i) => i + 1);
 
     const instanceEntry = {
       key: StellarSdk.xdr.LedgerKey.contractData(
         new StellarSdk.xdr.LedgerKeyContractData({
-          contract:
-            StellarSdk.xdr.ScAddress.scAddressTypeContract(contractIdBytes),
+          contract: StellarSdk.xdr.ScAddress.scAddressTypeContract(
+            contractIdBytes as unknown as StellarSdk.xdr.ContractId,
+          ),
           key: StellarSdk.xdr.ScVal.scvLedgerKeyContractInstance(),
           durability: StellarSdk.xdr.ContractDataDurability.persistent,
         }),
@@ -529,8 +532,9 @@ describe("detectTokenContract", () => {
       val: StellarSdk.xdr.LedgerEntryData.contractData(
         new StellarSdk.xdr.ContractDataEntry({
           ext: StellarSdk.xdr.ExtensionPoint.v0(),
-          contract:
-            StellarSdk.xdr.ScAddress.scAddressTypeContract(contractIdBytes),
+          contract: StellarSdk.xdr.ScAddress.scAddressTypeContract(
+            contractIdBytes as unknown as StellarSdk.xdr.ContractId,
+          ),
           key: StellarSdk.xdr.ScVal.scvLedgerKeyContractInstance(),
           durability: StellarSdk.xdr.ContractDataDurability.persistent,
           val: StellarSdk.xdr.ScVal.scvContractInstance(

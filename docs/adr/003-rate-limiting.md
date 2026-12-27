@@ -43,28 +43,28 @@ This layer applies to `/api/v1/simulate` (with dedicated limiters on `/api/v1/de
 
 ### Why Two Layers?
 
-| Concern | Layer 1 | Layer 2 |
-|---|---|---|
-| Normal burst traffic | Caps total volume per IP | Not involved |
-| Repeated failures / probing | Not aware of success/failure | Delays then blocks |
-| Applies to | Rate-limited routes (`/api/v1/simulate`, `/api/v1/decode`, `/api/v1/estimate-fee`) | Any route that calls `recordFailure` |
-| State | Stateless (window counter) | Stateful (success/failure count) |
+| Concern                     | Layer 1                                                                            | Layer 2                              |
+| --------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------ |
+| Normal burst traffic        | Caps total volume per IP                                                           | Not involved                         |
+| Repeated failures / probing | Not aware of success/failure                                                       | Delays then blocks                   |
+| Applies to                  | Rate-limited routes (`/api/v1/simulate`, `/api/v1/decode`, `/api/v1/estimate-fee`) | Any route that calls `recordFailure` |
+| State                       | Stateless (window counter)                                                         | Stateful (success/failure count)     |
 
-Combining both layers means a client that sends 60 legitimate requests per minute is not penalised, while a client that sends even 20 *failing* requests within a minute is blocked without needing to hit the global rate limit first.
+Combining both layers means a client that sends 60 legitimate requests per minute is not penalised, while a client that sends even 20 _failing_ requests within a minute is blocked without needing to hit the global rate limit first.
 
 ### Configuration Approach
 
 All thresholds are read from environment variables with safe defaults so that operators can tune per-deployment without code changes:
 
-| Variable | Default | Description |
-|---|---|---|
-| `RATE_LIMIT_MAX` | `60` | Maximum requests per window (Layer 1) |
-| `RATE_LIMIT_WINDOW_MS` | `60000` | Window duration in ms (Layer 1) |
-| `BRUTE_FORCE_DELAY_THRESHOLD` | `10` | Failure count before adding delay (Layer 2) |
-| `BRUTE_FORCE_BLOCK_THRESHOLD` | `20` | Failure count before hard block (Layer 2) |
-| `BRUTE_FORCE_WINDOW_MS` | `60000` | Window duration for failure counting (Layer 2) |
-| `BRUTE_FORCE_DELAY_MS` | `5000` | Artificial delay added after threshold (Layer 2) |
-| `BRUTE_FORCE_BLOCK_MS` | `300000` | Hard block duration (Layer 2) |
+| Variable                      | Default  | Description                                      |
+| ----------------------------- | -------- | ------------------------------------------------ |
+| `RATE_LIMIT_MAX`              | `60`     | Maximum requests per window (Layer 1)            |
+| `RATE_LIMIT_WINDOW_MS`        | `60000`  | Window duration in ms (Layer 1)                  |
+| `BRUTE_FORCE_DELAY_THRESHOLD` | `10`     | Failure count before adding delay (Layer 2)      |
+| `BRUTE_FORCE_BLOCK_THRESHOLD` | `20`     | Failure count before hard block (Layer 2)        |
+| `BRUTE_FORCE_WINDOW_MS`       | `60000`  | Window duration for failure counting (Layer 2)   |
+| `BRUTE_FORCE_DELAY_MS`        | `5000`   | Artificial delay added after threshold (Layer 2) |
+| `BRUTE_FORCE_BLOCK_MS`        | `300000` | Hard block duration (Layer 2)                    |
 
 ### Redis vs In-Memory Trade-offs
 

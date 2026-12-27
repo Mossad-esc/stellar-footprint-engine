@@ -1,9 +1,6 @@
 import * as StellarSdk from "@stellar/stellar-sdk";
 
-import {
-  type FeeEstimate,
-  type FeeOperationType,
-} from "../types";
+import { type FeeEstimate, type FeeOperationType } from "../types";
 import { calculateFootprintStats } from "./footprintExtractor";
 import { getRestorePreamble } from "./restorer";
 import { getRpcServer, Network, getNetworkConfig } from "../config/stellar";
@@ -65,8 +62,6 @@ export function _clearFeeEstimatorState(): void {
   maintenanceCircuitBreakers.clear();
 }
 
-export type FeeOperationType = "invoke" | "restore" | "extend";
-
 export interface FeeEstimateOptions {
   operationType?: FeeOperationType;
   xdr?: string;
@@ -92,7 +87,9 @@ export interface DetailedFeeBreakdown {
  * Fetch the recommended inclusion fee (p50 of recent Soroban transactions)
  * from the RPC getFeeStats endpoint.
  */
-export async function fetchRecommendedInclusionFee(network: Network): Promise<bigint> {
+export async function fetchRecommendedInclusionFee(
+  network: Network,
+): Promise<bigint> {
   try {
     const server = getRpcServer(network);
     const stats = await server.getFeeStats();
@@ -372,9 +369,7 @@ async function estimateMaintenanceFee(
   const operationType = options.operationType;
 
   // ── #261: validate inputs before any RPC call ──────────────────────────────
-  if (operationType === "extend") {
-    if (options.extendTo === undefined)
-      throw new Error("Extension estimates require extendTo");
+  if (operationType === "extend" && options.extendTo !== undefined) {
     if (options.extendTo <= 0)
       throw new Error("extendTo must be a positive integer");
   }
@@ -400,6 +395,8 @@ async function estimateMaintenanceFee(
         ? parsed.innerTransaction
         : parsed;
   } else {
+    if (operationType === "extend" && options.extendTo === undefined)
+      throw new Error("Extension estimates require extendTo");
     if (!options.footprint)
       throw new Error(
         "Restoration and extension estimates require xdr or footprint",

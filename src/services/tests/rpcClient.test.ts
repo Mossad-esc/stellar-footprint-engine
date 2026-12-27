@@ -9,7 +9,6 @@ import {
   hedgedSimulate,
   parseRpcUrls,
   getRpcStats,
-  guardPayloadSize,
   recordEndpointResult,
   resetRpcPool,
   selectRpcEndpoint,
@@ -459,7 +458,6 @@ describe("recordEndpointResult — custom penalty duration", () => {
   afterEach(() => resetRpcPool());
 
   it("applies the default 30 s penalty when penaltyMs is omitted", () => {
-    const before = Date.now();
     recordEndpointResult(
       "testnet" as never,
       "https://rpc.example.com",
@@ -652,11 +650,6 @@ jest.mock("../../middleware/metrics", () => ({
 }));
 
 describe("hedgedSimulate — adaptive request hedging", () => {
-  /** Shorthand helper: a promise that resolves after `ms` milliseconds. */
-  function delay(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-  }
-
   const fakeResponsePrimary = {
     id: "primary",
     latestLedger: 100,
@@ -892,9 +885,9 @@ describe("simulateViaRpc — pooled payload guard & stats", () => {
         entry.url.startsWith("https://pool-a.example.com"),
     );
     expect(after).toBeDefined();
-    expect(after!.requests).toBeGreaterThan(prevRequests);
-    expect(after!.errors).toBeGreaterThan(prevErrors);
-    expect(after!.avgLatencyMs).toBeGreaterThanOrEqual(0);
+    expect(after?.requests).toBeGreaterThan(prevRequests);
+    expect(after?.errors).toBeGreaterThan(prevErrors);
+    expect(after?.avgLatencyMs).toBeGreaterThanOrEqual(0);
   });
 });
 

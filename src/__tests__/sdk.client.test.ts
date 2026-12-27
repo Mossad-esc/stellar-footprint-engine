@@ -2,7 +2,6 @@ import { createHmac } from "crypto";
 
 import {
   StellarFootprintClient,
-  StellarFootprintError,
   verifyWebhookSignature,
 } from "../../packages/sdk/src";
 
@@ -81,15 +80,17 @@ describe("TypeScript SDK — StellarFootprintClient (#353 & #355)", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
 
     const retrySleepCall = setTimeoutSpy.mock.calls.find(
-      ([, delay]) => typeof delay === "number" && delay >= 1000 && delay <= 1250,
+      ([, delay]) =>
+        typeof delay === "number" && delay >= 1000 && delay <= 1250,
     );
     expect(retrySleepCall).toBeDefined();
     setTimeoutSpy.mockRestore();
   });
 
   it("times out stalled body reads after headers resolve", async () => {
-    const fetchMock = jest.fn().mockImplementation(
-      (_url: string, init: RequestInit) =>
+    const fetchMock = jest
+      .fn()
+      .mockImplementation((_url: string, init: RequestInit) =>
         Promise.resolve({
           ok: true,
           status: 200,
@@ -104,7 +105,7 @@ describe("TypeScript SDK — StellarFootprintClient (#353 & #355)", () => {
             }),
           text: async () => "",
         }),
-    );
+      );
 
     const client = new StellarFootprintClient({
       baseURL: "http://localhost:3000",
@@ -173,8 +174,10 @@ describe("TypeScript SDK — StellarFootprintClient (#353 & #355)", () => {
     });
 
     await client.simulate("AAAA");
-    const firstKey = (fetchMock.mock.calls[0][1] as RequestInit).headers as Record<string, string>;
-    const secondKey = (fetchMock.mock.calls[1][1] as RequestInit).headers as Record<string, string>;
+    const firstKey = (fetchMock.mock.calls[0][1] as RequestInit)
+      .headers as Record<string, string>;
+    const secondKey = (fetchMock.mock.calls[1][1] as RequestInit)
+      .headers as Record<string, string>;
     expect(firstKey["Idempotency-Key"]).toBeTruthy();
     expect(firstKey["Idempotency-Key"]).toBe(secondKey["Idempotency-Key"]);
 
@@ -187,7 +190,8 @@ describe("TypeScript SDK — StellarFootprintClient (#353 & #355)", () => {
       text: async () => "",
     });
     await client.simulate("AAAA", { idempotencyKey: "custom-idem-1" });
-    const explicitHeaders = (fetchMock.mock.calls[0][1] as RequestInit).headers as Record<string, string>;
+    const explicitHeaders = (fetchMock.mock.calls[0][1] as RequestInit)
+      .headers as Record<string, string>;
     expect(explicitHeaders["Idempotency-Key"]).toBe("custom-idem-1");
   });
 
@@ -223,7 +227,11 @@ describe("TypeScript SDK — StellarFootprintClient (#353 & #355)", () => {
           ok: true,
           status: 200,
           headers: makeHeaders({ "content-type": "application/json" }),
-          json: async () => ({ success: true, type: "transaction", decoded: { marker: this.marker } }),
+          json: async () => ({
+            success: true,
+            type: "transaction",
+            decoded: { marker: this.marker },
+          }),
           text: async () => "",
         } as unknown as Response;
       },
@@ -282,7 +290,10 @@ describe("TypeScript SDK — StellarFootprintClient (#353 & #355)", () => {
           ok: true,
           status: 200,
           headers: makeHeaders({ "content-type": "application/json" }),
-          json: async () => ({ message: "Cache invalidated", backend: "memory" }),
+          json: async () => ({
+            message: "Cache invalidated",
+            backend: "memory",
+          }),
           text: async () => "",
         };
       }
@@ -325,7 +336,8 @@ describe("TypeScript SDK — StellarFootprintClient (#353 & #355)", () => {
 
     const job = await client.getSimulationJob("job-1", { requestId: "req-1" });
     expect(job.jobId).toBe("job-1");
-    const jobHeaders = (fetchMock.mock.calls[0][1] as RequestInit).headers as Record<string, string>;
+    const jobHeaders = (fetchMock.mock.calls[0][1] as RequestInit)
+      .headers as Record<string, string>;
     expect(jobHeaders["X-Request-Id"]).toBe("req-1");
     expect(jobHeaders["Accept-Language"]).toBe("es");
 
@@ -334,7 +346,8 @@ describe("TypeScript SDK — StellarFootprintClient (#353 & #355)", () => {
 
     const flushed = await client.invalidateCache();
     expect(flushed.backend).toBe("memory");
-    const flushHeaders = (fetchMock.mock.calls[2][1] as RequestInit).headers as Record<string, string>;
+    const flushHeaders = (fetchMock.mock.calls[2][1] as RequestInit)
+      .headers as Record<string, string>;
     expect(flushHeaders["X-Admin-Key"]).toBe("admin-secret");
     expect(flushHeaders["Authorization"]).toBe("Bearer admin-secret");
 
@@ -353,11 +366,15 @@ describe("TypeScript SDK — StellarFootprintClient (#353 & #355)", () => {
       .update(`${now}.${payload}`)
       .digest("hex");
 
-    expect(verifyWebhookSignature(payload, `t=${now},v1=${validSig}`, secret)).toBe(true);
+    expect(
+      verifyWebhookSignature(payload, `t=${now},v1=${validSig}`, secret),
+    ).toBe(true);
     expect(
       verifyWebhookSignature(payload, `t=${now},v1=${"0".repeat(64)}`, secret),
     ).toBe(false);
-    expect(verifyWebhookSignature(payload, "invalid-header", secret)).toBe(false);
+    expect(verifyWebhookSignature(payload, "invalid-header", secret)).toBe(
+      false,
+    );
 
     const oldTs = now - 600;
     const oldSig = createHmac("sha256", secret)

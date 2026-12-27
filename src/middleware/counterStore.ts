@@ -28,7 +28,11 @@ const DEFAULT_MAX_COUNTER_ENTRIES = 10_000;
 const DEFAULT_SWEEP_INTERVAL_MS = 60_000;
 
 function resolveMaxCounterEntries(override?: number): number {
-  if (typeof override === "number" && Number.isFinite(override) && override > 0) {
+  if (
+    typeof override === "number" &&
+    Number.isFinite(override) &&
+    override > 0
+  ) {
     return Math.floor(override);
   }
   const parsed = parseInt(process.env.COUNTER_STORE_MAX_ENTRIES || "", 10);

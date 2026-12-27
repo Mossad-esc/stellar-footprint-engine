@@ -96,19 +96,21 @@ describe("StellarFootprintClient estimateFee", () => {
 
   it("simulates xdr first on invoke when cpuInsns/memBytes are omitted", async () => {
     const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
-    const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      const body = init?.body ? JSON.parse(String(init.body)) : {};
-      calls.push({ url, body });
+    const fetchMock = jest.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const body = init?.body ? JSON.parse(String(init.body)) : {};
+        calls.push({ url, body });
 
-      if (url.endsWith("/simulate")) {
-        return makeResponse({
-          success: true,
-          cost: { cpuInsns: "1200000", memBytes: "4096" },
-        });
-      }
-      return makeResponse(sampleEstimate);
-    });
+        if (url.endsWith("/simulate")) {
+          return makeResponse({
+            success: true,
+            cost: { cpuInsns: "1200000", memBytes: "4096" },
+          });
+        }
+        return makeResponse(sampleEstimate);
+      },
+    );
 
     const client = new StellarFootprintClient({
       baseURL: "http://localhost:3000/api/v1",
@@ -133,12 +135,14 @@ describe("StellarFootprintClient estimateFee", () => {
 
   it("sends invoke directly when cpuInsns and memBytes are provided", async () => {
     const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
-    const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      const body = init?.body ? JSON.parse(String(init.body)) : {};
-      calls.push({ url, body });
-      return makeResponse(sampleEstimate);
-    });
+    const fetchMock = jest.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const body = init?.body ? JSON.parse(String(init.body)) : {};
+        calls.push({ url, body });
+        return makeResponse(sampleEstimate);
+      },
+    );
 
     const client = new StellarFootprintClient({
       baseURL: "http://localhost:3000/api/v1",
@@ -164,12 +168,17 @@ describe("StellarFootprintClient estimateFee", () => {
 
   it("supports restore and extend without simulating or requiring cpuInsns/memBytes", async () => {
     const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
-    const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      const body = init?.body ? JSON.parse(String(init.body)) : {};
-      calls.push({ url, body });
-      return makeResponse({ ...sampleEstimate, operationType: body.operationType });
-    });
+    const fetchMock = jest.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const body = init?.body ? JSON.parse(String(init.body)) : {};
+        calls.push({ url, body });
+        return makeResponse({
+          ...sampleEstimate,
+          operationType: body.operationType,
+        });
+      },
+    );
 
     const client = new StellarFootprintClient({
       baseURL: "http://localhost:3000/api/v1",

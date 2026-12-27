@@ -6,7 +6,11 @@ const server = http.createServer((req, res) => {
   req.on("data", (c) => (body += c));
   req.on("end", () => {
     let rpc;
-    try { rpc = JSON.parse(body || "{}"); } catch { rpc = {}; }
+    try {
+      rpc = JSON.parse(body || "{}");
+    } catch {
+      rpc = {};
+    }
     const id = rpc.id ?? null;
     const method = rpc.method;
     let result;
@@ -18,14 +22,24 @@ const server = http.createServer((req, res) => {
         result = { sequence: 1000, closeTime: Date.now() };
         break;
       case "simulateTransaction":
-        result = { transactionData: "AAAA", minResourceFee: "100", latestLedger: 1000 };
+        result = {
+          transactionData: "AAAA",
+          minResourceFee: "100",
+          latestLedger: 1000,
+        };
         break;
       case "getLedgerEntries":
         result = { entries: [], latestLedger: 1000 };
         break;
       default:
         res.writeHead(400, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found" } }));
+        res.end(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id,
+            error: { code: -32601, message: "Method not found" },
+          }),
+        );
         return;
     }
     res.writeHead(200, { "Content-Type": "application/json" });
@@ -33,4 +47,6 @@ const server = http.createServer((req, res) => {
   });
 });
 
-server.listen(PORT, () => console.log(`Mock RPC server listening on port ${PORT}`));
+server.listen(PORT, () =>
+  console.log(`Mock RPC server listening on port ${PORT}`),
+);

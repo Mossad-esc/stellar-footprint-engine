@@ -9,7 +9,6 @@ import {
   footprintDiff,
   formatDiffAsMarkdown,
   type FootprintInput,
-  type FootprintDiffResult,
 } from "../footprintDiff";
 
 describe("footprintDiff", () => {
@@ -109,7 +108,6 @@ describe("footprintDiff base64 canonicalization and deduplication (#266)", () =>
   const keyANopad = "AAAAAAAAAAA"; // same bytes, missing padding
 
   const keyB = "AAAAAAAAAAB=";
-  const keyBNopad = "AAAAAAAAAAB";
 
   it("treats padded and unpadded variants of the same key as equal", () => {
     const before: FootprintInput = { readOnly: [keyA], readWrite: [] };
@@ -224,8 +222,8 @@ describe("formatDiffAsMarkdown", () => {
     "renders access changes as a single modified row",
     (before, after, mode) => {
       const diff = footprintDiff(
-        before as FootprintInput,
-        after as FootprintInput,
+        before as unknown as FootprintInput,
+        after as unknown as FootprintInput,
       );
       const original = JSON.stringify(diff);
       const markdown = formatDiffAsMarkdown(diff);

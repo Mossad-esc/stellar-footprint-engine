@@ -1,5 +1,8 @@
 import { decodeXdr } from "@services/decoder";
-import { simulateDependentBatch, simulateTransaction } from "@services/simulator";
+import {
+  simulateDependentBatch,
+  simulateTransaction,
+} from "@services/simulator";
 import { getJob, retryDeadLetter } from "@services/webhook";
 import { AppError } from "@utils/AppError";
 import request from "supertest";
@@ -72,7 +75,7 @@ describe("POST /api/v1/simulate/jobs/:jobId/retry", () => {
       jobId: "job-2",
       status: "completed",
       deliveryStatus: "delivered",
-    } as ReturnType<typeof getJob>);
+    } as unknown as ReturnType<typeof getJob>);
     mockRetryDeadLetter.mockResolvedValue(false);
 
     const res = await request(app).post("/api/v1/simulate/jobs/job-2/retry");
@@ -103,7 +106,9 @@ describe("POST /api/v1/simulate/batch/dag", () => {
       },
     ];
     mockSimulateDependentBatch.mockResolvedValue(
-      dagResults as Awaited<ReturnType<typeof simulateDependentBatch>>,
+      dagResults as unknown as Awaited<
+        ReturnType<typeof simulateDependentBatch>
+      >,
     );
 
     const res = await request(app)

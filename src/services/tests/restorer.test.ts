@@ -55,7 +55,9 @@ describe("buildRestoreTransaction", () => {
     jest.clearAllMocks();
     mockedGetNetworkConfig.mockReturnValue({
       rpcUrl: "https://soroban-testnet.stellar.org",
+      rpcUrls: ["https://soroban-testnet.stellar.org"],
       networkPassphrase: StellarSdk.Networks.TESTNET,
+      secretKey: "",
     });
     mockedGetRpcServer.mockReturnValue({
       simulateTransaction: mockSimulateTransaction,
@@ -202,7 +204,9 @@ describe("archived contract code restoration", () => {
       };
       mockedGetNetworkConfig.mockReturnValue({
         rpcUrl: "https://soroban-testnet.stellar.org",
+        rpcUrls: ["https://soroban-testnet.stellar.org"],
         networkPassphrase: StellarSdk.Networks.TESTNET,
+        secretKey: "",
       });
       mockedGetRpcServer.mockReturnValue(
         server as unknown as StellarSdk.rpc.Server,

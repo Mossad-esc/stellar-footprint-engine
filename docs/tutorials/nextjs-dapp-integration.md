@@ -139,7 +139,9 @@ function getNetworkPassphrase(network: StellarNetwork): string {
 export function useSorobanSimulation(network: StellarNetwork = "testnet") {
   const [status, setStatus] = useState<SimulationStatus>("idle");
   const [simulation, setSimulation] = useState<SimulationData | null>(null);
-  const [restorePrompt, setRestorePrompt] = useState<RestorePrompt | null>(null);
+  const [restorePrompt, setRestorePrompt] = useState<RestorePrompt | null>(
+    null,
+  );
   const [unsignedXdr, setUnsignedXdr] = useState<string | null>(null);
   const [txHash, setTxHash] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);

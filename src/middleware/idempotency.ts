@@ -19,8 +19,7 @@ function normalizeClientId(ip: string | undefined): string {
 }
 
 function hashBody(body: unknown): string {
-  const serialized =
-    body === undefined ? "" : (JSON.stringify(body) ?? "");
+  const serialized = body === undefined ? "" : (JSON.stringify(body) ?? "");
   return createHash("sha256").update(serialized, "utf8").digest("hex");
 }
 

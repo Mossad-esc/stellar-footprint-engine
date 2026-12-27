@@ -1,9 +1,6 @@
 import { StellarFootprintClient } from "../../packages/sdk/src/client";
+import type { BatchStreamEvent, WsLike } from "../../packages/sdk/src/types";
 import { StellarFootprintWsClient } from "../../packages/sdk/src/ws";
-import type {
-  BatchStreamEvent,
-  WsLike,
-} from "../../packages/sdk/src/types";
 
 describe("TS SDK SSE & WebSocket clients", () => {
   it("parses chunked SSE frames and ignores : ping comments", async () => {
@@ -112,7 +109,8 @@ describe("TS SDK SSE & WebSocket clients", () => {
       url: "http://localhost:3000/api/v1",
       apiKey: "test-key",
       reconnect: false,
-      WebSocket: MockWebSocket,
+      WebSocket:
+        MockWebSocket as unknown as import("../../packages/sdk/src/types").WsConstructor,
     });
 
     await wsClient.subscribe("network_status");

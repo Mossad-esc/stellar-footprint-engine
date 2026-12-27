@@ -3,6 +3,13 @@ import request from "supertest";
 
 import app from "../../index";
 
+// Mock dns/promises so webhook SSRF checks don't hit real DNS in tests
+jest.mock("dns/promises", () => ({
+  lookup: jest
+    .fn()
+    .mockResolvedValue([{ address: "93.184.216.34", family: 4 }]),
+}));
+
 // Mock the simulator service before any imports resolve it
 jest.mock("@services/simulator", () => ({
   ...jest.requireActual("@services/simulator"),
@@ -284,7 +291,9 @@ describe("POST /api/v1/simulate", () => {
         "Consider splitting the operation into multiple transactions or optimizing loops.",
       resourceExceeded: "cpu_instructions",
       code: "RESOURCE_LIMIT_EXCEEDED",
-    };
+    } as unknown as Parameters<
+      typeof mockSimulateTransaction.mockResolvedValueOnce
+    >[0];
     mockSimulateTransaction.mockResolvedValueOnce(mockResult);
 
     const res = await request(app)
@@ -365,7 +374,9 @@ describe("POST /api/v1/simulate", () => {
       error:
         "Transaction must contain a Soroban operation (invokeHostFunction).",
       code: "TRANSACTION_MISSING_SOROBAN_OPERATION",
-    };
+    } as unknown as Parameters<
+      typeof mockSimulateTransaction.mockResolvedValueOnce
+    >[0];
     mockSimulateTransaction.mockResolvedValueOnce(mockResult);
 
     const res = await request(app)

@@ -139,11 +139,11 @@ describe("getRpcStats (#40)", () => {
     const stats = getRpcStats();
     const testnetStats = stats.find((s) => s.network === "testnet");
     expect(testnetStats).toBeDefined();
-    expect(testnetStats!.requests).toBe(0);
-    expect(testnetStats!.errors).toBe(0);
-    expect(testnetStats!.avgLatencyMs).toBe(0);
-    expect(testnetStats!.failureRate).toBe(0);
-    expect(testnetStats!.circuitStatus).toBe("CLOSED");
+    expect(testnetStats?.requests).toBe(0);
+    expect(testnetStats?.errors).toBe(0);
+    expect(testnetStats?.avgLatencyMs).toBe(0);
+    expect(testnetStats?.failureRate).toBe(0);
+    expect(testnetStats?.circuitStatus).toBe("CLOSED");
   });
 
   it("does not include networks without configured RPC URLs", () => {
@@ -160,11 +160,11 @@ describe("getRpcStats (#40)", () => {
     const stats = getRpcStats();
     const testnetStats = stats.find((s) => s.network === "testnet");
     expect(testnetStats).toBeDefined();
-    expect(testnetStats!.requests).toBeGreaterThanOrEqual(3);
-    expect(testnetStats!.errors).toBeGreaterThanOrEqual(1);
-    expect(testnetStats!.avgLatencyMs).toBeGreaterThan(0);
-    expect(testnetStats!.failureRate).toBeGreaterThan(0);
-    expect(testnetStats!.failureRate).toBeLessThanOrEqual(1);
+    expect(testnetStats?.requests).toBeGreaterThanOrEqual(3);
+    expect(testnetStats?.errors).toBeGreaterThanOrEqual(1);
+    expect(testnetStats?.avgLatencyMs).toBeGreaterThan(0);
+    expect(testnetStats?.failureRate).toBeGreaterThan(0);
+    expect(testnetStats?.failureRate).toBeLessThanOrEqual(1);
   });
 });
 
@@ -185,14 +185,14 @@ describe("setCircuitStatus (#40)", () => {
     setCircuitStatus("testnet", "OPEN");
     const stats = getRpcStats();
     const testnetStats = stats.find((s) => s.network === "testnet");
-    expect(testnetStats!.circuitStatus).toBe("OPEN");
+    expect(testnetStats?.circuitStatus).toBe("OPEN");
   });
 
   it("updates circuit status to HALF_OPEN", () => {
     setCircuitStatus("testnet", "HALF_OPEN");
     const stats = getRpcStats();
     const testnetStats = stats.find((s) => s.network === "testnet");
-    expect(testnetStats!.circuitStatus).toBe("HALF_OPEN");
+    expect(testnetStats?.circuitStatus).toBe("HALF_OPEN");
   });
 
   it("updates circuit status back to CLOSED", () => {
@@ -200,6 +200,6 @@ describe("setCircuitStatus (#40)", () => {
     setCircuitStatus("testnet", "CLOSED");
     const stats = getRpcStats();
     const testnetStats = stats.find((s) => s.network === "testnet");
-    expect(testnetStats!.circuitStatus).toBe("CLOSED");
+    expect(testnetStats?.circuitStatus).toBe("CLOSED");
   });
 });

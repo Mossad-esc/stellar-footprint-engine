@@ -21,12 +21,14 @@ Thank you for your interest in contributing! This guide covers everything you ne
 1. **Fork** the repository by clicking the **Fork** button on [GitHub](https://github.com/Mossad-esc/stellar-footprint-engine).
 
 2. **Clone** your fork locally:
+
    ```bash
    git clone https://github.com/<your-username>/stellar-footprint-engine.git
    cd stellar-footprint-engine
    ```
 
 3. **Add the upstream remote** so you can pull in future changes:
+
    ```bash
    git remote add upstream https://github.com/Mossad-esc/stellar-footprint-engine.git
    ```
@@ -55,6 +57,7 @@ Thank you for your interest in contributing! This guide covers everything you ne
    ```
 
 2. **Configure environment variables:**
+
    ```bash
    cp .env.example .env
    # Edit .env with your RPC URLs and settings
@@ -67,6 +70,7 @@ Thank you for your interest in contributing! This guide covers everything you ne
    ```
 
 4. **Start the development server:**
+
    ```bash
    pnpm run dev
    ```
@@ -78,21 +82,21 @@ Thank you for your interest in contributing! This guide covers everything you ne
 
 ### Available Scripts
 
-| Script | Description |
-|---|---|
-| `pnpm run dev` | Start dev server with hot reload |
-| `pnpm run repl` | Launch interactive Node.js REPL with SDK, RPC client, parsers, fee estimator, and cache pre-loaded |
-| `pnpm run build` | Compile TypeScript |
-| `pnpm run typecheck` | Run TypeScript type checking without emitting files |
-| `pnpm run start` | Start production server |
-| `pnpm run lint` | Run ESLint |
-| `pnpm run lint:fix` | Auto-fix lint issues |
-| `pnpm run format` | Format code with Prettier |
-| `pnpm run format:check` | Check formatting without writing |
-| `pnpm test` | Run test suite |
-| `pnpm run test:mutation` | Run Stryker mutation tests on core footprint parser & optimizer |
-| `pnpm test --updateSnapshot` | Refresh Jest snapshots after intentional response shape changes |
-| `pnpm run seed:testnet` | Fund a Testnet account via Friendbot, deploy a mock token contract, and print test XDRs |
+| Script                       | Description                                                                                        |
+| ---------------------------- | -------------------------------------------------------------------------------------------------- |
+| `pnpm run dev`               | Start dev server with hot reload                                                                   |
+| `pnpm run repl`              | Launch interactive Node.js REPL with SDK, RPC client, parsers, fee estimator, and cache pre-loaded |
+| `pnpm run build`             | Compile TypeScript                                                                                 |
+| `pnpm run typecheck`         | Run TypeScript type checking without emitting files                                                |
+| `pnpm run start`             | Start production server                                                                            |
+| `pnpm run lint`              | Run ESLint                                                                                         |
+| `pnpm run lint:fix`          | Auto-fix lint issues                                                                               |
+| `pnpm run format`            | Format code with Prettier                                                                          |
+| `pnpm run format:check`      | Check formatting without writing                                                                   |
+| `pnpm test`                  | Run test suite                                                                                     |
+| `pnpm run test:mutation`     | Run Stryker mutation tests on core footprint parser & optimizer                                    |
+| `pnpm test --updateSnapshot` | Refresh Jest snapshots after intentional response shape changes                                    |
+| `pnpm run seed:testnet`      | Fund a Testnet account via Friendbot, deploy a mock token contract, and print test XDRs            |
 
 ### Seeding Testnet Contracts for Simulation Testing
 
@@ -121,21 +125,27 @@ This updates inline snapshots and generated snapshot files in place. Review the 
 ### Basic Commands
 
 **Run the full test suite:**
+
 ```bash
 pnpm test
 ```
 
 **Run tests with coverage report:**
+
 ```bash
 pnpm run test:coverage
 ```
+
 This generates a coverage report showing which lines of code are tested and enforces the repository's minimum coverage thresholds (`60%` branches, `65%` functions, `70%` lines, `70%` statements). CI will fail if coverage drops below these thresholds. Aim for high coverage on critical services like `feeEstimator.ts`, `footprintExtractor.ts`, and `simulator.ts`.
 
 **Run a single test file:**
+
 ```bash
 pnpm test -- src/__tests__/features.test.ts
 ```
+
 Or with coverage for a specific file:
+
 ```bash
 pnpm test -- --coverage src/__tests__/features.test.ts
 ```
@@ -197,8 +207,9 @@ Unit tests should **mock the Stellar RPC** rather than making real network reque
 - **Cost efficiency** — Unlimited mock calls without hitting rate limits
 
 **Example:**
+
 ```typescript
-jest.mock('../services/rpcClient');
+jest.mock("../services/rpcClient");
 
 const mockRpcClient = rpcClient as jest.Mocked<typeof rpcClient>;
 
@@ -236,6 +247,7 @@ This project enforces consistent style via ESLint, Prettier, and TypeScript stri
 Husky runs lint and branch name validation automatically before each commit. Commits are rejected if checks fail.
 
 **Automated checks:**
+
 - **TypeScript files** (`.ts`, `.tsx`): ESLint + Prettier
 - **Other files** (`.js`, `.jsx`, `.json`, `.md`): Prettier
 - **package.json**: `pnpm audit --audit-level=high` to catch high-severity vulnerabilities
@@ -275,31 +287,31 @@ type(scope): short description
 
 ### Types
 
-| Type | When to use |
-|---|---|
-| `feat` | New feature |
-| `fix` | Bug fix |
-| `docs` | Documentation only |
-| `style` | Formatting, no logic change |
+| Type       | When to use                          |
+| ---------- | ------------------------------------ |
+| `feat`     | New feature                          |
+| `fix`      | Bug fix                              |
+| `docs`     | Documentation only                   |
+| `style`    | Formatting, no logic change          |
 | `refactor` | Code restructure, no behavior change |
-| `test` | Adding or updating tests |
-| `chore` | Maintenance, dependency updates |
+| `test`     | Adding or updating tests             |
+| `chore`    | Maintenance, dependency updates      |
 
 ### Scopes
 
 All commits **must** include a scope from this list:
 
-| Scope | Purpose |
-|---|---|
-| `api` | API endpoints and controllers |
-| `services` | Business logic and service layer |
-| `middleware` | Middleware (auth, logging, caching, etc.) |
-| `config` | Configuration and environment setup |
-| `utils` | Utility functions and helpers |
-| `docs` | Documentation and guides |
-| `infra` | Infrastructure, deployment, Docker, Kubernetes |
-| `tests` | Test suite and test infrastructure |
-| `dx` | Developer experience (tooling, build, linting) |
+| Scope        | Purpose                                        |
+| ------------ | ---------------------------------------------- |
+| `api`        | API endpoints and controllers                  |
+| `services`   | Business logic and service layer               |
+| `middleware` | Middleware (auth, logging, caching, etc.)      |
+| `config`     | Configuration and environment setup            |
+| `utils`      | Utility functions and helpers                  |
+| `docs`       | Documentation and guides                       |
+| `infra`      | Infrastructure, deployment, Docker, Kubernetes |
+| `tests`      | Test suite and test infrastructure             |
+| `dx`         | Developer experience (tooling, build, linting) |
 
 ### Examples
 
@@ -323,12 +335,14 @@ chore(deps): update @stellar/stellar-sdk to 12.1.0
 ## Pull Request Process
 
 1. **Sync with upstream** before opening a PR:
+
    ```bash
    git fetch upstream
    git rebase upstream/main
    ```
 
 2. **Run all checks locally:**
+
    ```bash
    pnpm run lint
    pnpm run typecheck
@@ -343,7 +357,6 @@ chore(deps): update @stellar/stellar-sdk to 12.1.0
    - A reference to the related issue (e.g. `Closes #12`)
 
 4. **PR Checklist**
-
    - [ ] Code follows the style guidelines
    - [ ] All existing tests pass
    - [ ] New tests are included for new functionality
@@ -359,20 +372,20 @@ chore(deps): update @stellar/stellar-sdk to 12.1.0
 
 ## Issue Labels
 
-| Label | Description |
-|---|---|
-| `bug` | Something is broken or behaving incorrectly |
-| `enhancement` | A new feature or improvement to existing behavior |
-| `documentation` | Improvements or additions to docs |
-| `good first issue` | Suitable for first-time contributors |
-| `help wanted` | Extra attention or expertise needed |
-| `question` | Further information is requested |
-| `duplicate` | This issue or PR already exists |
-| `wontfix` | This will not be worked on |
-| `performance` | Related to speed, memory, or resource usage |
-| `security` | Security-related concern or fix |
-| `dependencies` | Dependency update or version bump |
-| `testing` | Related to test coverage or test infrastructure |
+| Label              | Description                                       |
+| ------------------ | ------------------------------------------------- |
+| `bug`              | Something is broken or behaving incorrectly       |
+| `enhancement`      | A new feature or improvement to existing behavior |
+| `documentation`    | Improvements or additions to docs                 |
+| `good first issue` | Suitable for first-time contributors              |
+| `help wanted`      | Extra attention or expertise needed               |
+| `question`         | Further information is requested                  |
+| `duplicate`        | This issue or PR already exists                   |
+| `wontfix`          | This will not be worked on                        |
+| `performance`      | Related to speed, memory, or resource usage       |
+| `security`         | Security-related concern or fix                   |
+| `dependencies`     | Dependency update or version bump                 |
+| `testing`          | Related to test coverage or test infrastructure   |
 
 ---
 

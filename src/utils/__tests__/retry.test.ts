@@ -284,7 +284,9 @@ describe("withRetry", () => {
     });
     const fn = jest.fn().mockRejectedValue(transientErr);
 
-    await expect(withRetry(fn, "test", -2)).rejects.toThrow("connect ETIMEDOUT");
+    await expect(withRetry(fn, "test", -2)).rejects.toThrow(
+      "connect ETIMEDOUT",
+    );
     expect(fn).toHaveBeenCalledTimes(1);
   });
 
@@ -321,14 +323,14 @@ describe("withRetry", () => {
     // We instrument setTimeout to capture the actual delays used
     const delays: number[] = [];
     const realSetTimeout = global.setTimeout;
-    jest
-      .spyOn(global, "setTimeout")
-      .mockImplementation(
-        (fn: TimerHandler, ms?: number, ...args: unknown[]) => {
-          if (typeof ms === "number") delays.push(ms);
-          return realSetTimeout(fn as () => void, 0, ...args);
-        },
-      );
+    jest.spyOn(global, "setTimeout").mockImplementation(((
+      fn: (...args: unknown[]) => void,
+      ms?: number,
+      ...args: unknown[]
+    ) => {
+      if (typeof ms === "number") delays.push(ms);
+      return realSetTimeout(fn, 0, ...args);
+    }) as unknown as typeof global.setTimeout);
 
     const maxDelayMs = 500;
     const transientErr = Object.assign(new Error("connect ETIMEDOUT"), {
@@ -422,8 +424,8 @@ describe("parseRetryAfterMs", () => {
     const future = new Date(Date.now() + 10_000).toUTCString();
     const result = parseRetryAfterMs(future);
     expect(result).toBeDefined();
-    expect(result!).toBeGreaterThan(0);
-    expect(result!).toBeLessThanOrEqual(300_000);
+    expect(result).toBeGreaterThan(0);
+    expect(result).toBeLessThanOrEqual(300_000);
   });
 
   it("returns undefined for undefined or null input", () => {
@@ -489,14 +491,14 @@ describe("withRetry — AbortSignal and Retry-After (#333)", () => {
   it("honors Retry-After header on 429 responses (bounded by maxDelayMs)", async () => {
     const delays: number[] = [];
     const realSetTimeout = global.setTimeout;
-    jest
-      .spyOn(global, "setTimeout")
-      .mockImplementation(
-        (cb: TimerHandler, ms?: number, ...args: unknown[]) => {
-          if (typeof ms === "number") delays.push(ms);
-          return realSetTimeout(cb as () => void, 0, ...args);
-        },
-      );
+    jest.spyOn(global, "setTimeout").mockImplementation(((
+      cb: (...args: unknown[]) => void,
+      ms?: number,
+      ...args: unknown[]
+    ) => {
+      if (typeof ms === "number") delays.push(ms);
+      return realSetTimeout(cb, 0, ...args);
+    }) as unknown as typeof global.setTimeout);
 
     const rateLimitErr = Object.assign(new Error("Too Many Requests"), {
       status: 429,

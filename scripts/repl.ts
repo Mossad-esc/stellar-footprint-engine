@@ -1,9 +1,9 @@
-import dotenv from "dotenv";
-dotenv.config();
-
 import repl from "repl";
 
 import * as StellarSdk from "@stellar/stellar-sdk";
+import dotenv from "dotenv";
+
+dotenv.config();
 
 import * as stellarConfig from "../src/config/stellar";
 import * as cacheModule from "../src/services/cache";
@@ -45,11 +45,21 @@ function printBanner(): void {
   console.log("\n=== Stellar Footprint Engine — Interactive REPL ===");
   console.log("Pre-loaded globals:");
   console.log("  StellarSdk       @stellar/stellar-sdk");
-  console.log("  rpcClient        simulateViaRpc, fetchTtlInfo, getRpcServer, getNetworkConfig");
-  console.log("  footprintParser  parseFootprintEntries, extractContracts, ...");
-  console.log("  feeEstimator     estimateFee, calculateDetailedFeeBreakdown, ...");
-  console.log("  cache            getCache(), instance, LruMemoryCache, buildCacheKey");
-  console.log("  samples          SOROBAN_INVOKE_XDR, CLASSIC_PAYMENT_XDR, FEE_BUMP_XDR, ...");
+  console.log(
+    "  rpcClient        simulateViaRpc, fetchTtlInfo, getRpcServer, getNetworkConfig",
+  );
+  console.log(
+    "  footprintParser  parseFootprintEntries, extractContracts, ...",
+  );
+  console.log(
+    "  feeEstimator     estimateFee, calculateDetailedFeeBreakdown, ...",
+  );
+  console.log(
+    "  cache            getCache(), instance, LruMemoryCache, buildCacheKey",
+  );
+  console.log(
+    "  samples          SOROBAN_INVOKE_XDR, CLASSIC_PAYMENT_XDR, FEE_BUMP_XDR, ...",
+  );
   console.log("  decodeTx         decodeTx(xdr, network = 'testnet')");
   console.log("\nExample:");
   console.log("  const tx = decodeTx(samples.SOROBAN_INVOKE_XDR)");

@@ -8,10 +8,10 @@ The Stellar Footprint Service caches simulation results to avoid redundant RPC c
 
 The service selects a cache backend at startup based on whether `REDIS_URL` is set:
 
-| Condition | Backend | Notes |
-|---|---|---|
-| `REDIS_URL` is set and Redis is reachable | **Redis** | Shared across all instances; survives restarts |
-| `REDIS_URL` is unset or Redis fails to connect | **In-memory LRU** | Per-process; lost on restart |
+| Condition                                      | Backend           | Notes                                          |
+| ---------------------------------------------- | ----------------- | ---------------------------------------------- |
+| `REDIS_URL` is set and Redis is reachable      | **Redis**         | Shared across all instances; survives restarts |
+| `REDIS_URL` is unset or Redis fails to connect | **In-memory LRU** | Per-process; lost on restart                   |
 
 If Redis connects but later drops, the service logs a warning and transparently falls back to the in-memory cache. No restart is required.
 
@@ -27,8 +27,8 @@ Cache backend: in-memory LRU (REDIS_URL not set)
 
 Redis initialization is **non-blocking**: the server boots and serves traffic even if the Redis host is invalid, offline, or unreachable at startup. Redis connection errors are captured by an `error` event listener that marks the Redis status as `unhealthy` instead of crashing the Node process.
 
-| Variable | Default | Description |
-|---|---|---|
+| Variable               | Default                                      | Description                                                                                                                                                                            |
+| ---------------------- | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ALLOW_CACHE_FALLBACK` | `true` in development, `false` in production | When `true`, the service keeps serving requests using the in-memory LRU cache while Redis is unavailable. When `false`, Redis failures are treated as fatal in strict production mode. |
 
 When fallback is active, the service logs a warning such as:
@@ -86,13 +86,13 @@ Bumping the version automatically isolates the cache from incompatible legacy en
 
 ## TTL Configuration
 
-| Variable | Default | Description |
-|---|---|---|
-| `CACHE_TTL_SECONDS` | `60` | How long a cached result lives (seconds) |
-| `CACHE_MAX_SIZE` | `500` | Maximum entries in the in-memory LRU cache |
-| `REDIS_URL` | — | Full Redis connection URL (e.g. `redis://localhost:6379`) |
-| `REDIS_HOST` | `redis` | Redis hostname (Docker Compose only) |
-| `REDIS_PORT` | `6379` | Redis port (Docker Compose only) |
+| Variable            | Default | Description                                               |
+| ------------------- | ------- | --------------------------------------------------------- |
+| `CACHE_TTL_SECONDS` | `60`    | How long a cached result lives (seconds)                  |
+| `CACHE_MAX_SIZE`    | `500`   | Maximum entries in the in-memory LRU cache                |
+| `REDIS_URL`         | —       | Full Redis connection URL (e.g. `redis://localhost:6379`) |
+| `REDIS_HOST`        | `redis` | Redis hostname (Docker Compose only)                      |
+| `REDIS_PORT`        | `6379`  | Redis port (Docker Compose only)                          |
 
 > **Note:** `REDIS_URL` takes precedence over `REDIS_HOST`/`REDIS_PORT`. Use `REDIS_URL` for production deployments (supports `rediss://` for TLS).
 

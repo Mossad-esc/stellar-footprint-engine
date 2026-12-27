@@ -16,10 +16,10 @@ export class StellarFootprintError extends Error {
       cause?: unknown;
     },
   ) {
-    super(
-      message,
-      options?.cause !== undefined ? { cause: options.cause } : undefined,
-    );
+    super(message);
+    if (options?.cause !== undefined) {
+      (this as { cause?: unknown }).cause = options.cause;
+    }
     this.name = "StellarFootprintError";
     this.status = options?.status;
     this.code = options?.code;

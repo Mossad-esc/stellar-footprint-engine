@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-'use strict';
+"use strict";
 
 /**
  * Manifest of environment variables used by this service.
@@ -93,7 +93,8 @@ const MANIFEST = [
   },
   {
     name: "CACHE_HEAP_SAFETY_THRESHOLD",
-    description: "Heap usage ratio triggering emergency cache trim (default: 0.85)",
+    description:
+      "Heap usage ratio triggering emergency cache trim (default: 0.85)",
     required: false,
   },
   {
@@ -108,12 +109,14 @@ const MANIFEST = [
   },
   {
     name: "CACHE_COMPRESSION_ENABLED",
-    description: "Enable cache payload compression: true | false (default: true)",
+    description:
+      "Enable cache payload compression: true | false (default: true)",
     required: false,
   },
   {
     name: "ENABLE_CACHE_WARMING",
-    description: "Enable background cache warming: true | false (default: false)",
+    description:
+      "Enable background cache warming: true | false (default: false)",
     required: false,
   },
   {
@@ -138,7 +141,8 @@ const MANIFEST = [
   },
   {
     name: "LOG_LEVEL",
-    description: "Logging verbosity: debug | info | warn | error (default: info)",
+    description:
+      "Logging verbosity: debug | info | warn | error (default: info)",
     required: false,
   },
   {
@@ -178,7 +182,8 @@ const MANIFEST = [
   },
   {
     name: "FEE_RATE_LIMIT_WINDOW_MS",
-    description: "Fee-estimate rate-limit rolling window in ms (default: 60000)",
+    description:
+      "Fee-estimate rate-limit rolling window in ms (default: 60000)",
     required: false,
   },
   {
@@ -208,7 +213,8 @@ const MANIFEST = [
   },
   {
     name: "CORS_ALLOW_AUTHORIZATION_HEADER",
-    description: "Allow Authorization header in CORS: true | false (default: false)",
+    description:
+      "Allow Authorization header in CORS: true | false (default: false)",
     required: false,
   },
   {
@@ -223,7 +229,8 @@ const MANIFEST = [
   },
   {
     name: "IP_ALLOWLIST",
-    description: "Comma-separated IPs/CIDRs to allow (blocks all others when set)",
+    description:
+      "Comma-separated IPs/CIDRs to allow (blocks all others when set)",
     required: false,
   },
   {
@@ -235,7 +242,7 @@ const MANIFEST = [
 
 // Load .env if present (best-effort — dotenv may not be installed yet)
 try {
-  require('dotenv').config();
+  require("dotenv").config();
 } catch {
   // dotenv is a dev dependency; skip in environments where it is not installed
 }
@@ -249,15 +256,15 @@ function pad(str, len) {
 }
 
 function printTable(rows) {
-  const divider = '-'.repeat(COL_VAR + COL_STATUS + COL_DESC + 6);
+  const divider = "-".repeat(COL_VAR + COL_STATUS + COL_DESC + 6);
   const header =
-    '| ' +
-    pad('VARIABLE', COL_VAR) +
-    ' | ' +
-    pad('STATUS', COL_STATUS) +
-    ' | ' +
-    pad('DESCRIPTION', COL_DESC) +
-    ' |';
+    "| " +
+    pad("VARIABLE", COL_VAR) +
+    " | " +
+    pad("STATUS", COL_STATUS) +
+    " | " +
+    pad("DESCRIPTION", COL_DESC) +
+    " |";
 
   console.log(divider);
   console.log(header);
@@ -265,13 +272,13 @@ function printTable(rows) {
 
   for (const row of rows) {
     console.log(
-      '| ' +
+      "| " +
         pad(row.name, COL_VAR) +
-        ' | ' +
+        " | " +
         pad(row.status, COL_STATUS) +
-        ' | ' +
+        " | " +
         pad(row.description, COL_DESC) +
-        ' |',
+        " |",
     );
   }
 
@@ -292,15 +299,15 @@ function check() {
 
   for (const entry of MANIFEST) {
     const value = process.env[entry.name];
-    const isPresent = value !== undefined && value !== '';
+    const isPresent = value !== undefined && value !== "";
 
     let status;
     let isMissing = false;
 
     if (isPresent) {
-      status = 'present';
+      status = "present";
     } else if (entry.required) {
-      status = 'MISSING';
+      status = "MISSING";
       isMissing = true;
     } else if (entry.group && !groupPresent[entry.group]) {
       // Flag only the first var in the group to avoid duplicate errors
@@ -308,13 +315,13 @@ function check() {
         MANIFEST.findIndex((m) => m.group === entry.group) ===
         MANIFEST.indexOf(entry);
       if (isFirst) {
-        status = 'MISSING(*)';
+        status = "MISSING(*)";
         isMissing = true;
       } else {
-        status = 'optional';
+        status = "optional";
       }
     } else {
-      status = 'optional';
+      status = "optional";
     }
 
     if (isMissing) missing.push(entry);
@@ -322,24 +329,26 @@ function check() {
     rows.push({ name: entry.name, status, description: entry.description });
   }
 
-  console.log('\nEnvironment variable check\n');
+  console.log("\nEnvironment variable check\n");
   printTable(rows);
 
-  if (groupPresent['rpc'] === undefined) {
+  if (groupPresent["rpc"] === undefined) {
     console.log(
-      '\n(*) At least one RPC URL (TESTNET_RPC_URL, MAINNET_RPC_URL, or FUTURENET_RPC_URL) must be set.\n',
+      "\n(*) At least one RPC URL (TESTNET_RPC_URL, MAINNET_RPC_URL, or FUTURENET_RPC_URL) must be set.\n",
     );
   }
 
   if (missing.length > 0) {
     console.error(
-      `\nError: ${missing.length} required variable(s) not set: ${missing.map((m) => m.name).join(', ')}\n`,
+      `\nError: ${missing.length} required variable(s) not set: ${missing.map((m) => m.name).join(", ")}\n`,
     );
-    console.error('Copy .env.example to .env and fill in the missing values.\n');
+    console.error(
+      "Copy .env.example to .env and fill in the missing values.\n",
+    );
     process.exit(1);
   }
 
-  console.log('\nAll required environment variables are set.\n');
+  console.log("\nAll required environment variables are set.\n");
 }
 
 check();

@@ -73,7 +73,7 @@ describe("logger redaction and sanitization", () => {
 
   it("scrubs Stellar secret keys (StrKey S...) from log messages and objects", () => {
     const validSecret =
-      "S" + "A2B3C4D5E6F7G8H9I0J1K2L3M4N5O6P7Q8R9S0T1U2V3W4X5Y6Z7A8B9C";
+      "SCZANGBA5YHTNYVVV4C3U252E2B6P6F5T3U6MM63WBSBZATAQI3EBTQ4";
 
     testLogger.info({
       req: {
@@ -92,7 +92,7 @@ describe("logger redaction and sanitization", () => {
 
   it("scrubs Stellar secret keys in Error objects and stack traces", () => {
     const validSecret =
-      "S" + "A2B3C4D5E6F7G8H9I0J1K2L3M4N5O6P7Q8R9S0T1U2V3W4X5Y6Z7A8B9C";
+      "SCZANGBA5YHTNYVVV4C3U252E2B6P6F5T3U6MM63WBSBZATAQI3EBTQ4";
     const err = new Error(`Failed with secret ${validSecret}`);
     err.stack = `Error: Failed\n    at Object.<anonymous> (${validSecret}:10:20)`;
 

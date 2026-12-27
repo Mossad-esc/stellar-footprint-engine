@@ -566,16 +566,6 @@ class StellarFootprintClient:
                     status_code=resp.status_code,
                     body=body,
                 )
-            except httpx.RequestError as exc:
-                if attempt >= self._retries:
-                    raise StellarFootprintError(f"HTTP request failed: {exc}") from exc
-                time.sleep(compute_retry_delay(attempt, self._retry_delay))
-                continue
+            return body["data"]
 
-            if is_retryable_status(resp.status_code) and attempt < self._retries:
-                time.sleep(compute_retry_delay(attempt, self._retry_delay, resp))
-                continue
-
-            return unwrap_response(resp)
-
-        raise StellarFootprintError("HTTP request failed after retries")
+        return body

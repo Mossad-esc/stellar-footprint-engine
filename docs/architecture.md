@@ -52,16 +52,16 @@ sequenceDiagram
 
 Requests pass through the following middleware in order before reaching a controller:
 
-| Middleware | Purpose |
-|---|---|
-| `contentType` | Rejects requests without `application/json` content-type |
-| `ipFilter` | Enforces IP allowlist / blocklist from env vars |
-| `bruteForce` | Delays then blocks IPs that exceed request thresholds |
-| `rateLimiter` | Caps requests per IP per time window |
-| `requestLogger` | Logs method, path, status, and duration |
-| `responseTime` | Attaches `X-Response-Time` header |
-| `timeout` | Aborts requests that exceed `SIMULATE_TIMEOUT_MS` |
-| `metrics` | Records Prometheus counters and histograms |
+| Middleware      | Purpose                                                  |
+| --------------- | -------------------------------------------------------- |
+| `contentType`   | Rejects requests without `application/json` content-type |
+| `ipFilter`      | Enforces IP allowlist / blocklist from env vars          |
+| `bruteForce`    | Delays then blocks IPs that exceed request thresholds    |
+| `rateLimiter`   | Caps requests per IP per time window                     |
+| `requestLogger` | Logs method, path, status, and duration                  |
+| `responseTime`  | Attaches `X-Response-Time` header                        |
+| `timeout`       | Aborts requests that exceed `SIMULATE_TIMEOUT_MS`        |
+| `metrics`       | Records Prometheus counters and histograms               |
 
 ### Cache (`src/services/cache.ts`)
 
@@ -95,17 +95,17 @@ Supports non-blocking transaction simulation when a `webhookUrl` is provided. Cr
 
 ## Error Paths
 
-| Scenario | HTTP Status | Response |
-|---|---|---|
-| Missing `xdr` field | 400 | `{ "error": "Missing required field: xdr" }` |
-| Invalid content-type | 415 | `{ "error": "..." }` |
-| IP blocked | 403 | `{ "error": "Forbidden" }` |
-| Rate limit exceeded | 429 | `{ "error": "Too many requests" }` |
-| Request timeout | 408 | `{ "error": "Request timeout" }` |
-| RPC simulation error | 422 | `{ "success": false, "error": "<rpc message>" }` |
-| Restoration required | 422 | `{ "success": false, "error": "restoration required" }` |
-| Circuit breaker open | 503 | `{ "error": "Service unavailable" }` |
-| Unexpected server error | 500 | `{ "error": "<message>" }` |
+| Scenario                | HTTP Status | Response                                                |
+| ----------------------- | ----------- | ------------------------------------------------------- |
+| Missing `xdr` field     | 400         | `{ "error": "Missing required field: xdr" }`            |
+| Invalid content-type    | 415         | `{ "error": "..." }`                                    |
+| IP blocked              | 403         | `{ "error": "Forbidden" }`                              |
+| Rate limit exceeded     | 429         | `{ "error": "Too many requests" }`                      |
+| Request timeout         | 408         | `{ "error": "Request timeout" }`                        |
+| RPC simulation error    | 422         | `{ "success": false, "error": "<rpc message>" }`        |
+| Restoration required    | 422         | `{ "success": false, "error": "restoration required" }` |
+| Circuit breaker open    | 503         | `{ "error": "Service unavailable" }`                    |
+| Unexpected server error | 500         | `{ "error": "<message>" }`                              |
 
 ## Network Support
 

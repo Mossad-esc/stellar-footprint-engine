@@ -85,9 +85,7 @@ export function validateXdr(
   // 7. If any Soroban operations are present, enforce single-op Soroban rule
   if (sorobanOps.length > 0) {
     if (ops.length !== 1) {
-      errors.push(
-        "Soroban transactions must contain exactly one operation",
-      );
+      errors.push("Soroban transactions must contain exactly one operation");
       return { valid: false, errors, warnings };
     }
     return { valid: true, errors: [], warnings };

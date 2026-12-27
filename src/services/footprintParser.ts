@@ -1,9 +1,6 @@
 import * as StellarSdk from "@stellar/stellar-sdk";
 
 import {
-  type FootprintEntry,
-} from "../types";
-import { ContractInvocation } from "../types";
   AssetInfo,
   ContractInvocation,
   ContractType,
@@ -15,8 +12,6 @@ import { ContractInvocation } from "../types";
 } from "../types";
 
 export type { ContractType };
-
-export type { FootprintEntry } from "../types";
 
 /**
  * Types of ledger keys that can appear in a footprint
@@ -267,7 +262,8 @@ function sacCacheKey(networkPassphrase: string, contractId: string): string {
 function sacCacheSet(key: string, entry: SacCacheEntry): void {
   if (sacCache.size >= SAC_CACHE_MAX) {
     // Evict oldest (insertion-order) entry
-    sacCache.delete(sacCache.keys().next().value!);
+    const oldest = sacCache.keys().next().value;
+    if (oldest !== undefined) sacCache.delete(oldest);
   }
   sacCache.set(key, entry);
 }
@@ -296,7 +292,7 @@ export async function detectSacContracts(
   const uncached: FootprintEntry[] = [];
 
   for (const entry of instanceEntries) {
-    const cacheKey = sacCacheKey(networkPassphrase, entry.contractId!);
+    const cacheKey = sacCacheKey(networkPassphrase, entry.contractId ?? "");
     const hit = sacCache.get(cacheKey);
     if (hit !== undefined) {
       if (hit.result) cached.push(hit.result);
@@ -320,10 +316,16 @@ export async function detectSacContracts(
     );
     try {
       const resp = await server.getLedgerEntries(...ledgerKeys);
-      for (const ledgerEntry of resp.entries ?? []) {
-        // Match returned entries back to their request key by XDR
-        const keyXdr = ledgerEntry.key.toXDR("base64");
-        fetchedVals.set(keyXdr, ledgerEntry.val);
+      const entriesList = resp.entries ?? [];
+      for (let idx = 0; idx < entriesList.length; idx += 1) {
+        const ledgerEntry = entriesList[idx];
+        // Match returned entries back to their request key by XDR (falling back to positional index for mocks without .key)
+        const keyXdr = ledgerEntry.key
+          ? ledgerEntry.key.toXDR("base64")
+          : chunk[idx]?.xdr;
+        if (keyXdr) {
+          fetchedVals.set(keyXdr, ledgerEntry.val);
+        }
       }
     } catch {
       // Keep footprints usable when SAC metadata lookup fails; cache nothing
@@ -333,7 +335,7 @@ export async function detectSacContracts(
 
   const fromFetch: SacContract[] = [];
   for (const entry of uncached) {
-    const cacheKey = sacCacheKey(networkPassphrase, entry.contractId!);
+    const cacheKey = sacCacheKey(networkPassphrase, entry.contractId ?? "");
     const keyXdr = entry.xdr;
     const val = fetchedVals.get(keyXdr);
     if (!val || val.type !== "contractData") {
@@ -446,10 +448,11 @@ export function parseFootprint(
     ...new Set(
       entries
         .filter(
-          (entry) =>
-            entry.type === LedgerKeyType.CONTRACT_DATA && entry.contractId,
+          (entry): entry is FootprintEntry & { contractId: string } =>
+            entry.type === LedgerKeyType.CONTRACT_DATA &&
+            Boolean(entry.contractId),
         )
-        .flatMap((entry) => [entry.contractId!]),
+        .map((entry) => entry.contractId),
     ),
   ];
   const assets: AssetInfo[] = [{ code: "XLM" }];
@@ -555,24 +558,24 @@ export function calculateFootprintStats(
     "isSAC" | "assetInfo" | "breakdown"
   > = parseFootprint(footprint),
 ): FootprintStats {
-  const decodeKey = (key: string) =>
-    StellarSdk.xdr.LedgerKey.fromXDR(key, "base64");
-  const xdrFootprint = new StellarSdk.xdr.LedgerFootprint({
-    readOnly: footprint.readOnly.map(decodeKey),
-    readWrite: footprint.readWrite.map(decodeKey),
-  });
+  const keyByteLength = (key: string): number => {
+    try {
+      return StellarSdk.xdr.LedgerKey.fromXDR(key, "base64").toXDR().length;
+    } catch {
+      return Buffer.from(key, "base64").length;
+    }
+  };
   const readOnlySizeBytes =
-    4 + xdrFootprint.readOnly.reduce((sum, key) => sum + key.toXDR().length, 0);
+    4 + footprint.readOnly.reduce((sum, key) => sum + keyByteLength(key), 0);
   const readWriteSizeBytes =
-    4 +
-    xdrFootprint.readWrite.reduce((sum, key) => sum + key.toXDR().length, 0);
+    4 + footprint.readWrite.reduce((sum, key) => sum + keyByteLength(key), 0);
   return {
     readOnlyCount: footprint.readOnly.length,
     readWriteCount: footprint.readWrite.length,
     totalEntries: footprint.readOnly.length + footprint.readWrite.length,
     readOnlySizeBytes,
     readWriteSizeBytes,
-    estimatedSizeBytes: xdrFootprint.toXDR().length,
+    estimatedSizeBytes: readOnlySizeBytes + readWriteSizeBytes,
     isSAC: parsed.isSAC,
     ...(parsed.assetInfo ? { assetInfo: parsed.assetInfo } : {}),
     breakdown: parsed.breakdown,
@@ -610,7 +613,8 @@ function tokenCacheKey(networkPassphrase: string, contractId: string): string {
 
 function tokenCacheSet(key: string, value: ContractType): void {
   if (contractTypeCache.size >= TOKEN_CACHE_MAX) {
-    contractTypeCache.delete(contractTypeCache.keys().next().value!);
+    const oldest = contractTypeCache.keys().next().value;
+    if (oldest !== undefined) contractTypeCache.delete(oldest);
   }
   contractTypeCache.set(key, value);
 }
@@ -644,8 +648,9 @@ export async function detectTokenContract(
     return "sac";
 
   const cacheKey = tokenCacheKey(networkPassphrase, contractId);
-  if (contractTypeCache.has(cacheKey)) {
-    return contractTypeCache.get(cacheKey)!;
+  const cachedType = contractTypeCache.get(cacheKey);
+  if (cachedType !== undefined) {
+    return cachedType;
   }
 
   // #262: decode contractId — accept both hex and C... StrKey
@@ -654,9 +659,8 @@ export async function detectTokenContract(
     if (contractId.startsWith("C") && contractId.length === 56) {
       contractIdBytes = StellarSdk.StrKey.decodeContract(contractId);
     } else if (/^[0-9a-fA-F]{64}$/.test(contractId)) {
-      contractIdBytes = Uint8Array.from(
-        contractId.match(/.{2}/g)!.map((b) => parseInt(b, 16)),
-      );
+      const hexPairs = contractId.match(/.{2}/g) ?? [];
+      contractIdBytes = Uint8Array.from(hexPairs.map((b) => parseInt(b, 16)));
     } else {
       // Unrecognised format — cache and return without RPC call
       tokenCacheSet(cacheKey, "unknown");

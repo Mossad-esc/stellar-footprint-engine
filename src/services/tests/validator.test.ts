@@ -166,9 +166,7 @@ describe("validateXdr", () => {
       fee: "10000",
       networkPassphrase: testnetPassphrase,
     })
-      .addOperation(
-        StellarSdk.Operation.extendFootprintTtl({ extendTo: 100 }),
-      )
+      .addOperation(StellarSdk.Operation.extendFootprintTtl({ extendTo: 100 }))
       .setTimeout(StellarSdk.TimeoutInfinite)
       .build();
 

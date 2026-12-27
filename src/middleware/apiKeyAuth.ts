@@ -50,11 +50,6 @@ function extractApiKey(req: Request): string | null {
   return null;
 }
 
-function isAdminKeyHeader(req: Request): boolean {
-  const adminKey = req.headers["x-admin-key"];
-  return typeof adminKey === "string" && adminKey.trim() !== "";
-}
-
 function getClientIp(req: Request): string {
   return req.ip || req.socket?.remoteAddress || "unknown";
 }
@@ -194,7 +189,7 @@ export function verifyApiKeyToken(token: string | null | undefined): boolean {
     return false;
   }
 
-  return findMatchingKey(token, configuredKeys) !== null;
+  return findMatchingKey(token, resolveCompiledKeys()) !== null;
 }
 
 /**
@@ -275,7 +270,7 @@ export function apiKeyAuth(
     res.status(HTTP_STATUS.SERVICE_UNAVAILABLE).json({
       success: false,
       error: "Service unavailable: invalid API key configuration",
-      code: ErrorCode.INTERNAL_ERROR,
+      code: ErrorCode.INTERNAL_SERVER_ERROR,
     });
     return;
   }

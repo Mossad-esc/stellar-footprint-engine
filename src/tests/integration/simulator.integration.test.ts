@@ -72,7 +72,6 @@ describe("simulateTransaction Integration Tests", () => {
     const tx = new StellarSdk.TransactionBuilder(account, {
       fee: "100",
       networkPassphrase: StellarSdk.Networks.TESTNET,
-      v1: true,
     })
       .addOperation(operation)
       .setTimeout(30)
@@ -171,7 +170,9 @@ describe("simulateTransaction Integration Tests", () => {
       const result = await simulateTransaction(xdr, "testnet");
 
       expect(result.raw).toBeDefined();
-      expect(result.raw?.transactionData).toBeDefined();
+      expect(
+        (result.raw as { transactionData?: unknown })?.transactionData,
+      ).toBeDefined();
     });
 
     it("should handle custom ledger sequence", async () => {

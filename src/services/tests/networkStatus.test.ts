@@ -47,9 +47,8 @@ describe("networkStatus service", () => {
       .mockResolvedValueOnce({ sequence: 101 })
       .mockResolvedValueOnce({ sequence: 102, closeTime: 1_005_000 });
 
-    const { getLatestLedgerCached, getLedgerCacheStats } = await import(
-      "../networkStatus"
-    );
+    const { getLatestLedgerCached, getLedgerCacheStats } =
+      await import("../networkStatus");
 
     expect(await getLatestLedgerCached("testnet")).toEqual({
       sequence: 100,
@@ -91,9 +90,8 @@ describe("networkStatus service", () => {
       .mockResolvedValueOnce({ sequence: 500 })
       .mockResolvedValueOnce({ sequence: 501 });
 
-    const { getNetworkStatus, getLatestLedger, onLedgerClose } = await import(
-      "../networkStatus"
-    );
+    const { getNetworkStatus, getLatestLedger, onLedgerClose } =
+      await import("../networkStatus");
 
     const listener = jest.fn();
     const throwingListener = jest.fn(() => {
@@ -113,8 +111,8 @@ describe("networkStatus service", () => {
     expect(listener).toHaveBeenCalledWith("mainnet", status1);
     expect(throwingListener).toHaveBeenCalledTimes(1);
 
-    // Cached within 5000ms TTL
-    now += 2000;
+    // Cached within 2000ms TTL
+    now += 1500;
     expect(await getLatestLedger("mainnet")).toBe(500);
     expect(mockGetLatestLedger).toHaveBeenCalledTimes(1);
 

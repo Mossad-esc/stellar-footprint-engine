@@ -160,7 +160,13 @@ export async function getNetworkStatus(
       rpcLatencyMs,
     };
 
-    cache.set(network, { data: result, timestamp: Date.now() });
+    const nowTs = Date.now();
+    cache.set(network, { data: result, timestamp: nowTs });
+    ledgerCache.set(network, {
+      sequence,
+      closeTime: nowTs,
+      timestamp: nowTs,
+    });
 
     // Only fire emitLedgerClose when the sequence has advanced.
     const prev = lastEmittedSequence.get(network) ?? -1;
