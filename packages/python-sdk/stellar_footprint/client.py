@@ -22,18 +22,23 @@ from __future__ import annotations
 
 import json
 import os
-from typing import Any, Dict, List, Optional, Union, cast
+from typing import Any, Dict, Iterator, List, Optional, Union, cast
 
 import httpx
 
+from ._base import build_headers, normalize_base_url
+from ._sse import SseFrameParser
 from .exceptions import ServiceError, StellarFootprintError
 from .models import (
+    BatchStreamEvent,
     CacheInvalidationResult,
     ContractCacheInvalidationResult,
     FeeEstimate,
     FootprintDiff,
     FootprintInput,
+    HealthStatus,
     Network,
+    ReadinessStatus,
     RetrySimulationJobResult,
     RpcEndpointStatus,
     SimulationJob,
@@ -75,6 +80,10 @@ class StellarFootprintClient:
         network: Network = Network.TESTNET,
         timeout: float = 30.0,
         etag_cache: bool = True,
+        admin_key: Optional[str] = None,
+        bearer_token: Optional[str] = None,
+        request_id: Optional[str] = None,
+        locale: Optional[str] = None,
     ) -> None:
         self._base_url = normalize_base_url(base_url)
         self._api_key = api_key or os.environ.get("SFE_API_KEY")

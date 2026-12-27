@@ -47,6 +47,7 @@
     "directory": "packages/sdk"
   },
   "devDependencies": {
+    "@types/node": "^22.0.0",
     "tsup": "^8.3.5",
     "typescript": "^5.7.2"
   }

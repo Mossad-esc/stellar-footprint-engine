@@ -435,6 +435,85 @@ class ServiceResponse(BaseModel):
     error: Optional[str] = None
 
 
+class HealthStatus(BaseModel):
+    """Response from ``/api/v1/health`` and ``/api/v1/health/live``."""
+
+    model_config = {"extra": "allow"}
+
+    status: str
+    uptime: Optional[float] = None
+    timestamp: Optional[str] = None
+
+
+class ReadinessStatus(BaseModel):
+    """Response from ``/api/v1/health/ready``."""
+
+    model_config = {"extra": "allow"}
+
+    status: str
+    checks: Dict[str, Any] = Field(default_factory=dict)
+    timestamp: Optional[str] = None
+
+
+class BatchStreamProgressData(BaseModel):
+    """Payload for ``progress`` SSE events."""
+
+    model_config = {"extra": "allow"}
+
+    index: int
+    total: int
+    status: str
+
+
+class BatchStreamResultData(BaseModel):
+    """Payload for ``result`` SSE events."""
+
+    model_config = {"extra": "allow"}
+
+    index: int
+    success: bool
+    result: Optional[SimulationResult] = None
+    error: Optional[str] = None
+
+
+class BatchStreamCompleteData(BaseModel):
+    """Payload for ``complete`` SSE events."""
+
+    model_config = {"extra": "allow"}
+
+    total: int
+    succeeded: Optional[int] = None
+    failed: Optional[int] = None
+
+
+class BatchStreamProgressEvent(BaseModel):
+    """SSE progress event."""
+
+    type: Literal["progress"] = "progress"
+    data: BatchStreamProgressData
+
+
+class BatchStreamResultEvent(BaseModel):
+    """SSE result event."""
+
+    type: Literal["result"] = "result"
+    data: BatchStreamResultData
+
+
+class BatchStreamCompleteEvent(BaseModel):
+    """SSE complete event."""
+
+    type: Literal["complete"] = "complete"
+    data: BatchStreamCompleteData
+
+
+BatchStreamEvent = Union[
+    BatchStreamProgressEvent,
+    BatchStreamResultEvent,
+    BatchStreamCompleteEvent,
+]
+
+
 AuthorizationInvocation.model_rebuild()
 SimulationResult.model_rebuild()
 
