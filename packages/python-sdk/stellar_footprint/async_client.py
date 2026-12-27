@@ -362,15 +362,15 @@ class AsyncStellarFootprintClient:
 
     async def rpc_status(self) -> dict[str, Any]:
         """Get live RPC pool stats and circuit breaker state."""
-        return await self._get("/api/v1/rpc/status", {})
+        return cast(dict[str, Any], await self._get("/api/v1/rpc/status", {}))
 
     async def rpc_gateway(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Send a JSON-RPC 2.0 request to the RPC gateway."""
-        return await self._post("/api/v1/rpc", payload)
+        return cast(dict[str, Any], await self._post("/api/v1/rpc", payload))
 
     async def openapi_spec(self) -> dict[str, Any]:
         """Fetch the raw OpenAPI specification as JSON."""
-        return await self._get("/api/v1/openapi.json", {})
+        return cast(dict[str, Any], await self._get("/api/v1/openapi.json", {}))
 
     # ──────────────────────────────────────────────────────────────────────────
     # Internal helpers
@@ -422,7 +422,26 @@ class AsyncStellarFootprintClient:
             headers["accept-language"] = self._locale
         return headers
 
-    async def _post(self, path: str, payload: dict[str, Any]) -> Any:
+    def _request_headers(
+        self,
+        request_id: str | None = None,
+        locale: str | None = None,
+    ) -> dict[str, str]:
+        headers: dict[str, str] = {}
+        rid = request_id or self._request_id
+        loc = locale or self._locale
+        if rid:
+            headers["x-request-id"] = rid
+        if loc:
+            headers["accept-language"] = loc
+        return headers
+
+    async def _post(
+        self,
+        path: str,
+        payload: dict[str, Any],
+        headers: dict[str, str] | None = None,
+    ) -> Any:
         cache_key = (
             f"POST:{path}:{json.dumps(payload, sort_keys=True)}"
             if self._etag_cache is not None
@@ -433,16 +452,27 @@ class AsyncStellarFootprintClient:
             if self._etag_cache is not None and cache_key is not None
             else None
         )
-        req_headers = {"If-None-Match": cached["etag"]} if cached else None
+        req_headers: dict[str, str] = {}
+        if headers:
+            req_headers.update(headers)
+        if cached:
+            req_headers["If-None-Match"] = cached["etag"]
         try:
-            resp = await self._client.post(path, json=payload, headers=req_headers)
+            resp = await self._client.post(
+                path, json=payload, headers=req_headers or None
+            )
         except httpx.RequestError as exc:
             raise StellarFootprintError(f"HTTP request failed: {exc}") from exc
         result = self._unwrap(resp, cached=cached)
         self._store_etag(cache_key, resp, result)
         return result
 
-    async def _get(self, path: str, params: dict[str, str]) -> Any:
+    async def _get(
+        self,
+        path: str,
+        params: dict[str, str],
+        headers: dict[str, str] | None = None,
+    ) -> Any:
         cache_key = (
             f"GET:{path}:{json.dumps(params, sort_keys=True)}"
             if self._etag_cache is not None
@@ -453,9 +483,15 @@ class AsyncStellarFootprintClient:
             if self._etag_cache is not None and cache_key is not None
             else None
         )
-        req_headers = {"If-None-Match": cached["etag"]} if cached else None
+        req_headers: dict[str, str] = {}
+        if headers:
+            req_headers.update(headers)
+        if cached:
+            req_headers["If-None-Match"] = cached["etag"]
         try:
-            resp = await self._client.get(path, params=params, headers=req_headers)
+            resp = await self._client.get(
+                path, params=params, headers=req_headers or None
+            )
         except httpx.RequestError as exc:
             raise StellarFootprintError(f"HTTP request failed: {exc}") from exc
         result = self._unwrap(resp, cached=cached)
@@ -475,26 +511,13 @@ class AsyncStellarFootprintClient:
             if etag:
                 self._etag_cache[cache_key] = {"etag": etag, "data": result}
 
-    async def _resolve_footprint_input(
+    async def _delete(
         self,
-        value: FootprintInput | dict[str, list[str]] | str,
-        network: Network | None,
-    ) -> dict[str, list[str]]:
-        if isinstance(value, FootprintInput):
-            return value.model_dump(by_alias=True)
-        if isinstance(value, dict):
-            return value
-        sim = await self.simulate(value, network=network)
-        if sim.footprint is None:
-            raise StellarFootprintError("Unable to extract footprint from transaction XDR")
-        return {
-            "readOnly": [e.xdr for e in sim.footprint.read_only],
-            "readWrite": [e.xdr for e in sim.footprint.read_write],
-        }
-
-    async def _delete(self, path: str) -> Any:
+        path: str,
+        headers: dict[str, str] | None = None,
+    ) -> Any:
         try:
-            resp = await self._client.delete(path)
+            resp = await self._client.delete(path, headers=headers or None)
         except httpx.RequestError as exc:
             raise StellarFootprintError(f"HTTP request failed: {exc}") from exc
         return self._unwrap(resp)

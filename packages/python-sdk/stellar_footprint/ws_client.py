@@ -11,7 +11,7 @@ import json
 import os
 import threading
 from collections.abc import AsyncIterator
-from typing import Any, Callable
+from typing import Any, Callable, cast
 from urllib.parse import urlparse, urlunparse
 
 from typing_extensions import Self
@@ -282,35 +282,35 @@ class AsyncStellarFootprintWsClient:
             if target_id is None and self._pending_order:
                 target_id = self._pending_order[0]
             if target_id is not None and str(target_id) in self._pending_simulations:
-                fut = self._pending_simulations.pop(str(target_id))
+                sim_fut = self._pending_simulations.pop(str(target_id))
                 if str(target_id) in self._pending_order:
                     self._pending_order.remove(str(target_id))
-                if not fut.done():
-                    fut.set_result(SimulationResult.model_validate(msg))
+                if not sim_fut.done():
+                    sim_fut.set_result(SimulationResult.model_validate(msg))
         elif msg_type == "simulation_error":
             target_id = msg.get("id")
             if target_id is None and self._pending_order:
                 target_id = self._pending_order[0]
             if target_id is not None and str(target_id) in self._pending_simulations:
-                fut = self._pending_simulations.pop(str(target_id))
+                err_fut = self._pending_simulations.pop(str(target_id))
                 if str(target_id) in self._pending_order:
                     self._pending_order.remove(str(target_id))
-                if not fut.done():
-                    fut.set_exception(
+                if not err_fut.done():
+                    err_fut.set_exception(
                         StellarFootprintError(str(msg.get("error", "Simulation failed")))
                     )
 
     def _reject_all_pending(self, exc: Exception) -> None:
-        for fut in self._pending_simulations.values():
-            if not fut.done():
-                fut.set_exception(exc)
+        for sim_fut in self._pending_simulations.values():
+            if not sim_fut.done():
+                sim_fut.set_exception(exc)
         self._pending_simulations.clear()
         self._pending_order.clear()
 
         for queue in self._pending_acks.values():
-            for fut in queue:
-                if not fut.done():
-                    fut.set_exception(exc)
+            for ack_fut in queue:
+                if not ack_fut.done():
+                    ack_fut.set_exception(exc)
         self._pending_acks.clear()
 
 
@@ -355,7 +355,10 @@ class StellarFootprintWsClient:
         xdr: str,
         network: Network | None = None,
     ) -> SimulationResult:
-        return self._run(self._async_client.simulate(xdr, network=network))
+        return cast(
+            SimulationResult,
+            self._run(self._async_client.simulate(xdr, network=network)),
+        )
 
     def close(self) -> None:
         try:

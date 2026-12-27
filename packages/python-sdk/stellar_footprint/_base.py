@@ -179,8 +179,8 @@ def compute_retry_delay(
     if retry_delay <= 0:
         return 0.0
 
-    base = retry_delay * (2**attempt)
-    return base * (0.5 + 0.5 * random.random())
+    base = float(retry_delay * (2**attempt))
+    return float(base * (0.5 + 0.5 * random.random()))
 
 
 def unwrap_response(resp: httpx.Response) -> Any:
